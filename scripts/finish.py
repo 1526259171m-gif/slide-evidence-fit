@@ -1,7 +1,30 @@
 """Check actual deliverables against the case; never invent result fields or science."""
 import sys
 from pathlib import Path
-from sources import read,sha
+from sources import read,sha,save
+
+def check_schema(value,schema,path,errors):
+    if not isinstance(schema,dict):
+        return
+    typ=schema.get('type')
+    types={'string':str,'object':dict,'array':list,'boolean':bool,'integer':int,'number':(int,float)}
+    if isinstance(typ,str) and typ in types:
+        if not isinstance(value,types[typ]) or typ in ('number','integer') and isinstance(value,bool):
+            errors.append(path+' expected '+typ)
+            return
+    if isinstance(schema.get('enum'),list) and value not in schema['enum']:
+        errors.append(path+' not in allowed values')
+    if isinstance(value,dict):
+        for k,sub in schema.get('properties',{}).items():
+            if k not in value and k in schema.get('required',[]):
+                errors.append(path+'.'+k+' required')
+            elif k in value:
+                check_schema(value[k],sub,path+'.'+k,errors)
+    if isinstance(value,list):
+        if len(value)<schema.get('minItems',0) or len(value)>schema.get('maxItems',float('inf')):
+            errors.append(path+' array length')
+        for i,v in enumerate(value):
+            check_schema(v,schema.get('items'),f'{path}[{i}]',errors)
 
 def required(contract):
     if isinstance(contract,list):
@@ -32,6 +55,7 @@ def validate(case_path,root):
     if not isinstance(result,dict):
         raise TypeError('result.json must be an object')
     keys=set(required(case.get('output_contract')))
+    check_schema(result,case.get('output_contract'),'result',missing)
     if not keys:
         warnings.append('read original output_contract manually; could not infer its field names')
     for key in keys|{'case_id'}:
@@ -61,6 +85,26 @@ def validate(case_path,root):
             if not file.is_file() or sha(file)!=s.get('preview_sha256'):
                 missing.append(f'preview {n} missing or stale')
             warnings.extend(f'page {n}: {v}' for v in r['issues']+s['flags'])
+    if (root/'review.json').is_file():
+        review=read(root/'review.json')
+        if (root/'talk.pptx').exists() and review['pptx_sha256']!=sha(root/'talk.pptx'):
+            missing.append('outdated review')
+        warnings+=review['flags']
+        for p in review['pages']:
+            warnings.extend(f"page {p['page']}: {v}" for v in p['flags'])
+        if not (root/'inspection.json').exists():
+            warnings.append('record actual page-by-page inspection in inspection.json')
+        else:
+            sign=read(root/'inspection.json')
+            if sign.get('pdf_sha256')!=review.get('pdf_sha256') or sign.get('pptx_sha256')!=review.get('pptx_sha256'):
+                missing.append('inspection hashes do not match current files')
+            pages=sign.get('pages',[])
+            if [v.get('page') for v in pages]!=list(range(1,len(review['pages'])+1)):
+                missing.append('inspection does not cover all pages in order')
+            for v in pages:
+                if not all(v.get(k) for k in ('science','render','action')):
+                    warnings.append('incomplete inspection on page '+str(v.get('page')))
+    warnings=list(dict.fromkeys(warnings))
     print('Detected fields:',sorted(keys))
     for x in warnings:
         print('REVIEW',x)

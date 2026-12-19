@@ -1,8 +1,8 @@
-# Slide Evidence Fit 1.0 使用与恢复
+# Slide Evidence Fit 2.0 底层接口与恢复
 
 ## 环境和输入
 
-脚本来自本项目，运行时无网络请求。Python 3.10+，推荐 3.12 和 PyPI 的 python-pptx 1.0.2、Pillow 10+。本地可在虚拟环境中执行 `python -m pip install python-pptx==1.0.2 "Pillow>=10" "pypdf>=4" "pypdfium2>=4"`。Linux 使用发行版的 LibreOffice Impress、Poppler 的 pdftotext 和 pdftoppm，或 PyMuPDF 1.23+。Windows 可选 Microsoft PowerPoint 加 pywin32。优先用现有运行时。缺包且不能安装时使用下方降级路径。
+脚本来自本项目，运行时无网络请求。Python 3.10+，推荐 3.12 和 PyPI 的 python-pptx 1.0.2、Pillow 10+。本地可在虚拟环境中执行 `python -m pip install python-pptx==1.0.2 "Pillow>=10" "pypdf>=4" "pypdfium2>=4" "pdfplumber>=0.11"`。Linux 使用发行版的 LibreOffice Impress、Poppler 的 pdftotext 和 pdftoppm，或 PyMuPDF 1.23+。Windows 可选 Microsoft PowerPoint 加 pywin32。优先用现有运行时。缺包且不能安装时使用下方降级路径。
 
 输入为可读的 .pptx 模板，必要时将 .potx 通过 Office 另存副本。模板须有真实版式及标题或内容占位符。提供一页样稿说明自定义区块、留白与品牌规范，标明纸张尺寸、允许的字体、层级、强调色和禁放区。仅有背景图时不宣称继承。保留不可改写的原件。所有相对文件路径从运行命令的工作目录解析，重跑用同一目录。输出用全新目录。
 
@@ -43,7 +43,7 @@
 ## 实际检查与失败恢复
 
 1. `sources.py 文件 输出目录` 将 PPTX 写成 inventory.json 并提取原图，PDF 和文本写成逐页文件。文本抽取支持 PyMuPDF、Poppler 或 pypdf。OCR 要看原图纠正。压缩重复文字和错误领域标签时记录依据。源缺失、证据冲突和工具失败分别写明，保留可查部分。
-2. `compose.py 计划 输出目录` 在模板副本中去掉样稿与旧分节，按顺序建页。依赖 python-pptx 私有 slide id 与文字属性接口，升级后先跑 example。没有有效模板时不伪造来源。需要保留对象动画、链接、SmartArt 或原位编辑时，打开起始稿副本逐项修改原 shape 的 run、cell 或 chart.replace_data，避免赋值整页 text。不同模板且禁止重建时用 Office 的应用模板和重置版式，在受限环境记录未能迁移项目。对原位稿用 sources.py 再清点、单独调用 review.export 和 review.raster，独立制作新旧对应记录，别套用构建脚本的审计结论。
+2. `compose.py 计划 输出目录` 在模板副本中去掉样稿与旧分节，按顺序建页。依赖 python-pptx 私有 slide id 与文字属性接口，升级后先跑 example。没有有效模板时不伪造来源。需要保留对象动画、链接、SmartArt 或原位编辑时，先看 [原位分支](v2.md)。遇到脚本不支持的对象时，打开起始稿副本逐项修改原 shape 的 run、cell 或 chart.replace_data，避免赋值整页 text。不同模板且禁止重建时用 Office 的应用模板和重置版式，在受限环境记录未能迁移项目。对原位稿用 sources.py 再清点、单独调用 review.export 和 review.raster，独立制作新旧对应记录，别套用构建脚本的审计结论。
 3. `review.py 输出目录 [auto|lo|powerpoint|check]` 用实际 Office 另存 PDF，并按约 115 dpi 生成 PNG。check 只检查结构。导出超时先在新输出目录关闭同名文件占用，核对字体与权限，必要时换渲染器。若无 Office，优先保留 PPTX、证据和失败日志，明确缺预览。没有 python-pptx 时可用现有 LibreOffice UNO 打开模板副本、复制目标样页并写入标题、文本与注释，导出 Impress MS PowerPoint 2007 XML 和 impress_pdf_Export，并用 zipfile 检查 relationships。不要用截图替代可编辑文件。
 4. `mapping.json` 有首轮风险、耗时、文件散列和槽位映射。`audit.json` 有母版路径、主题散列、对象几何、图表读回值的比较结果、导出字体与文字缺失候选。接触表只定位异常。逐页对照 PNG 与证据，留意固定母版元素、图例、特殊符号和字体。自动重叠仅看已写对象矩形交集超过较小面积 2% 的情况，不判断装饰或旋转。PDF 提取会漏字或重排；字体子集前缀不等于字体替换。逐页写下“页号｜原稿→新稿｜主张与证据｜图表/备注｜渲染偏差｜修复与复验｜未决限制”。复查首尾页和中间全部页，复跑时按原路径还原输入并比对散列，比较语义与几何，不要求 ZIP 时间戳一致。
 5. `finish.py case.json 输出目录` 对常见键列表或 properties 检查字段、当前文件散列、页数与预览，非零码需逐项核查。它不解释任意契约或验证学术结论。不得把程序返回码当作任务状态。按实际 output_contract 处理可选、空值、限定文件名和枚举，沿用任务书状态词。对失败页明确已完成范围、失败原因和后续复核动作。

@@ -98,12 +98,17 @@ def inventory(path, media=None):
         shapes = []
         for s in unpack(slide.shapes):
             row = info(s)
-            if media is not None and hasattr(s, 'image') and s.image is not None:
-                media.mkdir(parents=True, exist_ok=True)
-                file = media / f'slide{i}-shape{s.shape_id}.{s.image.ext}'
-                file.write_bytes(s.image.blob)
-                row['original_image'] = str(file)
-                row['crop_ltrb'] = [s.crop_left, s.crop_top, s.crop_right, s.crop_bottom]
+            if media is not None:
+                try:
+                    img=getattr(s,'image',None)
+                    if img is not None:
+                        media.mkdir(parents=True, exist_ok=True)
+                        file = media / f'slide{i}-shape{s.shape_id}.{img.ext}'
+                        file.write_bytes(img.blob)
+                        row['original_image'] = str(file)
+                        row['crop_ltrb'] = [s.crop_left, s.crop_top, s.crop_right, s.crop_bottom]
+                except (ValueError,KeyError,AttributeError,NotImplementedError) as exc:
+                    row['media_error']=str(exc)
             shapes.append(row)
         notes = slide.notes_slide.notes_text_frame if slide.has_notes_slide else None
         result['slides'].append(dict(slide=i, layout=ls.index(slide.slide_layout),

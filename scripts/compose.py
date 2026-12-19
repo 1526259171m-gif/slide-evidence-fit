@@ -13,7 +13,8 @@ import pptx
 from pptx import Presentation
 from pptx.chart.data import CategoryChartData
 from pptx.enum.chart import XL_CHART_TYPE
-from pptx.enum.text import MSO_AUTO_SIZE
+from pptx.enum.text import MSO_AUTO_SIZE, MSO_ANCHOR, PP_ALIGN
+from pptx.enum.dml import MSO_THEME_COLOR
 from pptx.util import Inches, Pt
 from pptx.oxml.ns import qn
 from sources import geometry, in_inches, inventory, layouts, read, save, sha, verify
@@ -58,6 +59,10 @@ def write(frame, text, item, box, issues):
             pr.append(ea)
         if 'bold' in item:
             p.font.bold = item['bold']
+        if 'color' in item:
+            p.font.color.theme_color=getattr(MSO_THEME_COLOR,item['color'])
+        if 'align' in item:
+            p.alignment=getattr(PP_ALIGN,item['align'])
         if 'space_after' in item:
             p.space_after = Pt(item['space_after'])
     return size
@@ -87,6 +92,52 @@ def add_image(slide, ph, box, item, issues):
     return pic
 
 def place(slide, item, issues):
+    if 'target' in item:
+        obj=next((s for s in slide.shapes if s.shape_id==item['target']),None)
+        if obj is None:
+            raise ValueError(f"missing target shape {item['target']}")
+        if 'before' in item and (not obj.has_text_frame or obj.text!=item['before']):
+            raise ValueError('original text guard failed: '+obj.name)
+        box=geometry(obj)
+        if 'rect' in item:
+            obj.left,obj.top,obj.width,obj.height=map(Inches,item['rect'])
+            box=geometry(obj)
+        size=None
+        if 'text' in item and obj.has_text_frame:
+            kind='text'
+            if item.get('keep_runs'):
+                pars=obj.text_frame.paragraphs
+                lines=item['text'].split('\n')
+                if len(pars)!=len(lines) or any(len(p.runs)!=1 for p in pars):
+                    raise ValueError('keep_runs needs one run per paragraph and same paragraph count')
+                for p,v in zip(pars,lines):
+                    p.runs[0].text=v
+            else:
+                size=write(obj.text_frame,item['text'],item,box,issues)
+        elif 'table' in item and obj.has_table:
+            kind='table'
+            if len(item['table'])!=len(obj.table.rows) or any(len(r)!=len(obj.table.columns) for r in item['table']):
+                raise ValueError('native table size mismatch')
+            for i,row in enumerate(item['table']):
+                for j,v in enumerate(row):
+                    cell=obj.table.cell(i,j)
+                    if cell.text!=str(v):
+                        cell.text=str(v)
+        elif 'chart' in item and obj.has_chart:
+            kind='chart'
+            spec=item['chart']
+            data=CategoryChartData()
+            data.categories=spec['categories']
+            for k,values in spec['series'].items():
+                if len(values)!=len(spec['categories']):
+                    raise ValueError('series length mismatch')
+                data.add_series(k,values,spec.get('format','General'))
+            obj.chart.replace_data(data)
+        else:
+            raise ValueError('target must match an existing text, table or category chart')
+        return dict(id=obj.shape_id,kind=kind,name=obj.name,native_slot=obj.is_placeholder,
+                    slot=obj.placeholder_format.idx if obj.is_placeholder else None,
+                    inches=in_inches(box),pt=size,container=in_inches(box),edited_in_place=True)
     ph = None
     if 'idx' in item:
         try:
@@ -127,11 +178,18 @@ def place(slide, item, issues):
             obj = ph.insert_table(nr,nc)
         else:
             obj = slide.shapes.add_table(nr,nc,*box)
+        if item.get('widths'):
+            widths=item['widths']
+            if len(widths)!=nc or min(widths)<=0:
+                raise ValueError('one positive width weight per column')
+            for col,weight in zip(obj.table.columns,widths):
+                col.width=round(w*weight/sum(widths))
         for i,row in enumerate(rows):
             obj.table.rows[i].height = int(h/nr)
             for j,val in enumerate(row):
                 cell = obj.table.cell(i,j)
-                write(cell.text_frame,str(val),item,[0,0,int(w/nc),int(h/nr)],issues)
+                cell.vertical_anchor=MSO_ANCHOR.MIDDLE
+                write(cell.text_frame,str(val),item,[0,0,obj.table.columns[j].width,int(h/nr)],issues)
     else:
         spec = item['chart']
         data = CategoryChartData()
@@ -162,7 +220,8 @@ def compile_plan(path, out):
     plan = read(path)
     out = Path(out)
     out.mkdir(exist_ok=True,parents=True)
-    p = Presentation(plan['template'])
+    native=plan.get('native_edit',False)
+    p = Presentation(plan['start'] if native else plan['template'])
     ls = layouts(p)
     pages = plan['pages']
     if not pages or len(pages)!=plan.get('count',len(pages)):
@@ -170,7 +229,7 @@ def compile_plan(path, out):
     sources = plan['sources']
     files = set(sources.values()) | {plan['template']}
     report = dict(case_id=plan['case_id'],audience=plan['audience'],seconds=sum(x['seconds'] for x in pages),
-                  version='1.0',python=platform.python_version(),pptx=pptx.__version__,
+                  version='2.0',python=platform.python_version(),pptx=pptx.__version__,
                   issues=[],pages=[],status='draft; review required')
     if report['seconds']>plan['budget']:
         report['issues'].append('over time budget')
@@ -184,12 +243,22 @@ def compile_plan(path, out):
         if (mapped|retired)!=expected or mapped & retired:
             raise ValueError('account for every old slide via from or retired, without conflict')
         report['retired'] = plan.get('retired',{})
-    # Drop sample slide relationships only in memory. Keep actual masters, layouts and themes.
+    if native:
+        from review import theme
+        base=Presentation(plan['template'])
+        def fingerprint(deck):
+            return (deck.slide_width,deck.slide_height,
+                    [(l.name,l.part.blob,l.slide_master.part.blob,theme(l.slide_master)) for l in layouts(deck)])
+        if fingerprint(p)!=fingerprint(base):
+            raise ValueError('start and target have different designs; switch to template migration')
+        if len(p.slides)!=len(pages):
+            raise ValueError('native_edit requires fixed page count')
+    # Drop sample slide relationships only in migration mode.
     refs = p.slides._sldIdLst
-    for r in list(refs):
+    for r in ([] if native else list(refs)):
         p.part.drop_rel(r.rId)
         refs.remove(r)
-    for node in list(p._element):
+    for node in ([] if native else list(p._element)):
         if node.tag == qn('p:custShowLst'):
             p._element.remove(node)
         elif node.tag == qn('p:extLst'):
@@ -204,7 +273,11 @@ def compile_plan(path, out):
         if not 0 <= pg['layout'] < len(ls):
             raise ValueError(f'slide {n}: use zero-based flattened layout index')
         l = ls[pg['layout']]
-        s = p.slides.add_slide(l)
+        s = p.slides[n-1] if native else p.slides.add_slide(l)
+        if native and (pg.get('from')!=[n] or s.slide_layout!=l):
+            raise ValueError(f'page {n}: native_edit preserves original order and layout')
+        if not native and any('target' in it for it in pg['items']):
+            raise ValueError('target IDs require native_edit')
         issues = []
         anchors = []
         for ref in pg['refs']:
@@ -215,11 +288,17 @@ def compile_plan(path, out):
             anchors.append(f"{ref['src']} p.{ref.get('page',1)} {ref['loc']}")
         if footer and pg.get('footer',True):
             foot = dict(footer)
+            foot['role']='footer'
             foot['text'] = (foot['text'].replace('{n}',str(n)).replace('{total}',str(len(pages)))
                             .replace('{source}',pg.get('short_source',anchors[0])))
             pg['items'].append(foot)
         shapes,used = [],set()
+        edited=set()
         for item in pg['items']:
+            if 'target' in item:
+                if item['target'] in edited:
+                    raise ValueError('target edited twice')
+                edited.add(item['target'])
             if 'old' in item:
                 oi,sid = item['old']
                 if oi not in pg.get('from',[]):
@@ -237,6 +316,11 @@ def compile_plan(path, out):
             if 'text' not in item and not 1<=item.get('ref',0)<=len(anchors):
                 raise ValueError(f'slide {n}: link each figure to a 1-based ref')
             shapes.append(place(s,item,issues))
+        if native:
+            untouched=[x.shape_id for x in s.shapes if x.shape_id not in {v['id'] for v in shapes}]
+            pg['untouched_ids']=untouched
+            if set(untouched)!=set(pg.get('keep_ids',[])):
+                issues.append('inspect retained shape IDs: '+str(untouched))
         note = '\n'.join([pg['notes'],f"{pg['seconds']} s | "+pg['claim'],*anchors,pg['uncertainty']])
         if s.notes_slide.notes_text_frame is None:
             issues.append('no notes body slot; see plan')
@@ -275,6 +359,8 @@ def compile_plan(path, out):
         for it in pg['items']:
             if it.get('label'):
                 lines.append(f"- {it['label']} → [{it['ref']}]")
+        if pg.get('decision'):
+            lines.extend(['',str(pg['decision'])])
         lines.extend(['',*r['issues'],''])
     (out/'evidence.md').write_text('\n'.join(lines),encoding='utf-8')
     print('slides',len(pages),'build flags',len(report['issues'])+sum(len(x['issues']) for x in report['pages']))

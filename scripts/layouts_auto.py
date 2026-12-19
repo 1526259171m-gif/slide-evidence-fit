@@ -1,0 +1,165 @@
+"""Choose real template slots by function and geometry. No assumed indices or aspect ratio."""
+from itertools import permutations
+from pathlib import Path
+from pptx import Presentation
+from sources import geometry, in_inches, layouts
+
+TITLE={'TITLE','CENTER_TITLE'}
+BODY={'OBJECT','BODY','SUBTITLE','PICTURE','TABLE','CHART'}
+def role(ph):
+    return str(ph.placeholder_format.type).split(' ')[0]
+def slot(ph):
+    return ph.placeholder_format.idx
+def usable(ph):
+    b=geometry(ph)
+    return None not in b and min(b[2:])>0
+def name(it):
+    return next(k for k in ('image','chart','table','text','old') if k in it)
+def match(kind,typ):
+    wanted={'text':'BODY','image':'PICTURE','chart':'CHART','table':'TABLE','old':'BODY'}[kind]
+    if typ==wanted:
+        return 8
+    if typ=='OBJECT':
+        return 6
+    if typ=='SUBTITLE' and kind=='text':
+        return 5
+    return -100
+def intersect(a,b):
+    x,y,w,h=a
+    i,j,k,l=b
+    return max(0,min(x+w,i+k)-max(x,i))*max(0,min(y+h,j+l)-max(y,j))
+def positions(boxes):
+    return [in_inches(geometry(ph)) for ph in boxes]
+
+def choose(p,pg,items):
+    ls=layouts(p)
+    cover=pg.get('role')=='cover'
+    kinds=list(map(name,items))
+    options=[]
+    for i,l in enumerate(ls):
+        if 'layout' in pg and i!=pg['layout']:
+            continue
+        if pg.get('master') and pg['master']!=str(l.slide_master.part.partname):
+            continue
+        slots=[ph for ph in l.placeholders if usable(ph)]
+        titles=[ph for ph in slots if role(ph) in TITLE]
+        t=titles[0] if titles else None
+        bodies=[ph for ph in slots if role(ph) in BODY][:10]
+        # Fallback for a mandated one-slot layout with several visual blocks.
+        if len(bodies)<len(items) and len(bodies)==1 and role(bodies[0]) in {'OBJECT','BODY'}:
+            options.append((-12+(6 if t is not None else 0),i,t,bodies,True))
+        if not bodies and items:
+            options.append((-50+(6 if t is not None else 0),i,t,[],True))
+        for selected in permutations(bodies,len(items)):
+            score=15 if t is not None else -15
+            if not pg.get('vertical') and any(
+                    ph._element.xpath('.//p:ph[@orient="vert"]|.//a:bodyPr[@vert and @vert!="horz"]')
+                    for ph in list(selected)+titles):
+                score-=36
+            if t is not None:
+                score+=12 if (role(t)=='CENTER_TITLE')==cover else -12
+                if t.width < .66*p.slide_width and not cover:
+                    score-=8
+            if cover and any(role(ph)=='SUBTITLE' for ph in selected):
+                score+=12
+            if not cover and any(role(ph)=='SUBTITLE' for ph in selected):
+                score-=18
+            score-=3*(len(bodies)-len(items))
+            rects=positions(selected)
+            for k,(kind,ph) in enumerate(zip(kinds,selected)):
+                score+=match(kind,role(ph))
+                x,y,w,h=rects[k]
+                score+=min(5,w*h/6)
+                if x<0 or y<0 or (x+w)>p.slide_width/914400+.01 or (y+h)>p.slide_height/914400+.01:
+                    score-=50
+                if k and x+.03<rects[k-1][0]:
+                    score-=4
+                if t is not None and intersect(rects[k],positions([t])[0])>.01:
+                    score-=12
+                for earlier in rects[:k]:
+                    if intersect(earlier,rects[k])>.01:
+                        score-=30
+            options.append((score,i,t,list(selected),False))
+    if not options:
+        raise ValueError('No usable template layout. Provide an explicit layout and items with rect/reason.')
+    options.sort(key=lambda v:-v[0])
+    score,i,t,selected,split=options[0]
+    if score<-55:
+        raise ValueError('Incompatible slot for content. Choose a different layout or explicit items.')
+    pg['layout']=i
+    pg['selection']={'reason':'cover' if cover else 'content','kinds':kinds,
+        'used_layout':ls[i].name,'alternatives':list(dict.fromkeys(x[1] for x in options if x[1]!=i))[:2],
+        'split':split,'native_title':t is not None}
+    return t,selected,split
+
+def expand(plan):
+    p=Presentation(plan['template'])
+    W,H=in_inches([p.slide_width,p.slide_height])
+    style=plan.get('style',{})
+    for n,pg in enumerate(plan['pages'],1):
+        if 'items' in pg:
+            if not pg.get('footer',True) or not plan.get('auto_footer') or plan.get('footer') or any(
+                    x.get('role')=='footer' for x in pg['items']):
+                continue
+            r=pg['refs'][0]
+            pg.setdefault('short_source',f"{r['src']} · {r['loc']}")
+            add_footer(plan,pg,n,p,W,H,style)
+            continue
+        items=[]
+        for block in pg.get('blocks',[]):
+            item={'text':block} if isinstance(block,str) else dict(block)
+            if name(item) in ('text','old'):
+                item={**style.get('body',{}),**item}
+            if 'table' in item:
+                item={**style.get('table',{}),**item}
+            items.append(item)
+        if len(items)>3:
+            raise ValueError(f'slide {n}: use explicit items for more than three blocks')
+        t,selected,split=choose(p,pg,items)
+        title={**style.get('title',{}),**pg.get('title_style',{}),'text':pg.get('title',pg['claim'])}
+        if t is not None:
+            title['idx']=slot(t)
+        else:
+            title.update(rect=[.05*W,.035*H,.90*W,.14*H],reason='layout lacks title slot')
+            title.setdefault('pt',30)
+        if split:
+            y0=.20*H if t is None else max(.20*H,(t.top+t.height)/914400+.1)
+            x,y,w,h=positions(selected)[0] if selected else [.05*W,y0,.90*W,.91*H-y0]
+            gap=.02*w
+            widths=pg.get('weights',[1]*len(items))
+            if len(widths)!=len(items) or min(widths)<=0:
+                raise ValueError('positive weight for each block')
+            for item,weight in zip(items,widths):
+                width=(w-gap*(len(items)-1))*weight/sum(widths)
+                item.update(rect=[x,y,width,h],reason='split template region; no matching multi-slot layout')
+                if name(item) in ('text','old'):
+                    item.setdefault('pt',20)
+                x+=width+gap
+        else:
+            for ph,item in zip(selected,items):
+                item['idx']=slot(ph)
+        pg['items']=[title]+items
+        pg.pop('blocks',None)
+        if not pg.get('short_source') and pg.get('refs'):
+            r=pg['refs'][0]
+            pg['short_source']=f"{r['src']} · {r['loc']}"
+        if not pg.get('footer',True) or not plan.get('auto_footer') or plan.get('footer'):
+            continue
+        add_footer(plan,pg,n,p,W,H,style)
+    return plan
+
+def add_footer(plan,pg,n,p,W,H,style):
+        # Preserve the layout's baseline when its footer and number slots exist.
+        l=layouts(p)[pg['layout']]
+        slots=[s for s in l.placeholders if usable(s) and role(s) in {'FOOTER','SLIDE_NUMBER','DATE'}]
+        slots=[s for s in slots if s.top/914400>.80*H]
+        if slots:
+            x=min(s.left for s in slots)/914400
+            end=max(s.left+s.width for s in slots)/914400
+            y=min(s.top for s in slots)/914400
+            h=min(H-y,max(s.height for s in slots)/914400)
+        else:
+            x,end,y,h=.05*W,.95*W,.926*H,.064*H
+        foot={'text':pg['short_source']+f"     {n}/{len(plan['pages'])}",'rect':[x,y,end-x,h],
+              'reason':'source and folio at template baseline','pt':14,'role':'footer',**style.get('footer',{})}
+        pg['items'].append(foot)

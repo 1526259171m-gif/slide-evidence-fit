@@ -141,6 +141,13 @@ def inspect(root, report):
         if notes is None or norm(pg['notes']) not in norm(notes.text) or norm(pg['claim']) not in norm(notes.text):
             issues.append('missing or displaced notes')
         by_id = {s1.shape_id:s1 for s1 in s.shapes}
+        if plan.get('native_edit'):
+            for sid in pg.get('untouched_ids',[]):
+                retained=by_id.get(sid)
+                if retained is None:
+                    issues.append('missing retained shape '+str(sid))
+                elif retained.has_text_frame and retained.text:
+                    rec['expected_text']+=retained.text.splitlines()
         seen = []
         for entry,item in zip(ledger['pages'][i]['shapes'],pg['items']):
             obj = by_id.get(entry['id'])
