@@ -1,0 +1,284 @@
+"""Compile a reviewed plan into an editable PPTX and evidence ledger."""
+import collections.abc
+import math
+import platform
+import sys
+import time
+import unicodedata
+from io import BytesIO
+from pathlib import Path
+
+from PIL import Image, ImageOps
+import pptx
+from pptx import Presentation
+from pptx.chart.data import CategoryChartData
+from pptx.enum.chart import XL_CHART_TYPE
+from pptx.enum.text import MSO_AUTO_SIZE
+from pptx.util import Inches, Pt
+from pptx.oxml.ns import qn
+from sources import geometry, in_inches, inventory, layouts, read, save, sha, verify
+
+def fit(text, size, floor, w, h, frame):
+    width = max(1, (w-frame.margin_left-frame.margin_right)/12700)
+    height = (h-frame.margin_top-frame.margin_bottom)/12700
+    def units(ch):
+        if unicodedata.east_asian_width(ch) in ('W','F'):
+            return 1.02
+        if ch in 'ilftj .,|':
+            return .32
+        return .71 if ch.isupper() else .56
+    trial = size
+    while True:
+        rows = sum(max(1, math.ceil(sum(map(units,line))*trial/width)) for line in text.split('\n'))
+        if rows*trial*1.22 <= height or trial <= floor:
+            return trial, rows*trial*1.22 > height
+        trial = max(trial-1, floor)
+
+def write(frame, text, item, box, issues):
+    frame.clear()
+    frame.word_wrap = True
+    frame.auto_size = MSO_AUTO_SIZE.NONE
+    size = item.get('pt')
+    if size:
+        size, risk = fit(text, size, min(size,item.get('min_pt',size)), *box[2:], frame)
+        if risk:
+            issues.append('check overflow at floor: '+text[:48])
+    for i,line in enumerate(text.split('\n')):
+        p = frame.add_paragraph() if i else frame.paragraphs[0]
+        p.text = line
+        p.level = item.get('level',0)
+        if size:
+            p.font.size = Pt(size)
+        if 'font' in item:
+            p.font.name = item['font']
+            pr = p._p.get_or_add_pPr().get_or_add_defRPr()
+            from pptx.oxml.xmlchemy import OxmlElement
+            ea = OxmlElement('a:ea')
+            ea.set('typeface',item.get('ea',item['font']))
+            pr.append(ea)
+        if 'bold' in item:
+            p.font.bold = item['bold']
+        if 'space_after' in item:
+            p.space_after = Pt(item['space_after'])
+    return size
+
+def add_image(slide, ph, box, item, issues):
+    x,y,w,h = box
+    with Image.open(item['image']) as original:
+        img = ImageOps.exif_transpose(original)
+        if img.mode not in ('RGB','RGBA','L'):
+            img = img.convert('RGBA')
+        a,b = img.size
+        data = BytesIO()
+        img.save(data,format='PNG')
+        data.seek(0)
+    k = min(w/a,h/b)
+    width,height = round(a*k),round(b*k)
+    if 914400/k < 120:
+        issues.append('low resolution: '+item['label'])
+    if ph is not None and hasattr(ph,'insert_picture'):
+        pic = ph.insert_picture(data)
+        pic.crop_left = pic.crop_right = pic.crop_top = pic.crop_bottom = 0.0
+    else:
+        pic = slide.shapes.add_picture(data, x,y,width,height)
+    pic.width, pic.height = width,height
+    pic.left, pic.top = x+(w-width)//2, y+(h-height)//2
+    pic._element.nvPicPr.cNvPr.set('descr', item['label'])
+    return pic
+
+def place(slide, item, issues):
+    ph = None
+    if 'idx' in item:
+        try:
+            ph = slide.placeholders[item['idx']]
+        except KeyError:
+            issues.append('missing placeholder '+str(item['idx']))
+    if ph is not None and None not in geometry(ph):
+        box = geometry(ph)
+    else:
+        if not item.get('reason') or 'rect' not in item:
+            raise ValueError(f'Need fallback rect in inches and reason for {item}')
+        box = list(map(Inches,item['rect']))
+        ph = None
+    x,y,w,h = box
+    if min(w,h)<=0:
+        raise ValueError('nonpositive area')
+    size = None
+    types = [k for k in ('text','image','table','chart') if k in item]
+    if len(types)!=1:
+        raise ValueError('one content type per item')
+    kind = types[0]
+    if kind == 'text':
+        if ph is not None and ph.has_text_frame and not hasattr(ph, 'insert_picture'):
+            obj = ph
+        else:
+            obj = slide.shapes.add_textbox(*box)
+            if ph is not None:
+                issues.append('text overlay on incompatible slot')
+        size = write(obj.text_frame, item['text'], item, box, issues)
+    elif kind == 'image':
+        obj = add_image(slide, ph, box, item, issues)
+    elif kind == 'table':
+        rows = item['table']
+        nr,nc = len(rows),len(rows[0])
+        if not all(len(row)==nc for row in rows):
+            raise ValueError('unequal table row lengths')
+        if ph is not None and hasattr(ph,'insert_table'):
+            obj = ph.insert_table(nr,nc)
+        else:
+            obj = slide.shapes.add_table(nr,nc,*box)
+        for i,row in enumerate(rows):
+            obj.table.rows[i].height = int(h/nr)
+            for j,val in enumerate(row):
+                cell = obj.table.cell(i,j)
+                write(cell.text_frame,str(val),item,[0,0,int(w/nc),int(h/nr)],issues)
+    else:
+        spec = item['chart']
+        data = CategoryChartData()
+        data.categories = spec['categories']
+        for key,values in spec['series'].items():
+            if len(values)!=len(spec['categories']):
+                raise ValueError('series length mismatch')
+            data.add_series(key, values, spec.get('format','General'))
+        typ = getattr(XL_CHART_TYPE,spec.get('type','COLUMN_CLUSTERED'))
+        if ph is not None and hasattr(ph,'insert_chart'):
+            obj = ph.insert_chart(typ,data)
+        else:
+            obj = slide.shapes.add_chart(typ,*box,data)
+        chart = obj.chart
+        chart.has_legend = len(spec['series'])>1
+        if spec.get('unit'):
+            chart.value_axis.has_title = True
+            chart.value_axis.axis_title.text_frame.text = spec['unit']
+        if 'minimum' in spec:
+            chart.value_axis.minimum_scale = spec['minimum']
+    if kind!='text':
+        obj.name = item['label']
+    return dict(id=obj.shape_id,kind=kind,name=obj.name,slot=item.get('idx'),native_slot=obj.is_placeholder,
+                inches=in_inches(geometry(obj)),pt=size,container=in_inches(box))
+
+def compile_plan(path, out):
+    started = time.monotonic()
+    plan = read(path)
+    out = Path(out)
+    out.mkdir(exist_ok=True,parents=True)
+    p = Presentation(plan['template'])
+    ls = layouts(p)
+    pages = plan['pages']
+    if not pages or len(pages)!=plan.get('count',len(pages)):
+        raise ValueError('check slide count')
+    sources = plan['sources']
+    files = set(sources.values()) | {plan['template']}
+    report = dict(case_id=plan['case_id'],audience=plan['audience'],seconds=sum(x['seconds'] for x in pages),
+                  version='1.0',python=platform.python_version(),pptx=pptx.__version__,
+                  issues=[],pages=[],status='draft; review required')
+    if report['seconds']>plan['budget']:
+        report['issues'].append('over time budget')
+    prior = []
+    if plan.get('start'):
+        files.add(plan['start'])
+        prior = inventory(plan['start'])['slides']
+        mapped = {i for pg in pages for i in pg.get('from',[])}
+        retired = {int(i) for i in plan.get('retired',{})}
+        expected = set(range(1,len(prior)+1))
+        if (mapped|retired)!=expected or mapped & retired:
+            raise ValueError('account for every old slide via from or retired, without conflict')
+        report['retired'] = plan.get('retired',{})
+    # Drop sample slide relationships only in memory. Keep actual masters, layouts and themes.
+    refs = p.slides._sldIdLst
+    for r in list(refs):
+        p.part.drop_rel(r.rId)
+        refs.remove(r)
+    for node in list(p._element):
+        if node.tag == qn('p:custShowLst'):
+            p._element.remove(node)
+        elif node.tag == qn('p:extLst'):
+            for ext in list(node):
+                if any(e.tag.endswith('}sectionLst') for e in ext.iter()):
+                    node.remove(ext)
+    cache = {}
+    footer = plan.pop('footer',None)
+    for n,pg in enumerate(pages,1):
+        if not (pg['claim'].strip() and pg['notes'].strip() and pg['refs'] and pg['items']):
+            raise ValueError(f'slide {n}: need a claim, notes, content and evidence')
+        if not 0 <= pg['layout'] < len(ls):
+            raise ValueError(f'slide {n}: use zero-based flattened layout index')
+        l = ls[pg['layout']]
+        s = p.slides.add_slide(l)
+        issues = []
+        anchors = []
+        for ref in pg['refs']:
+            check = verify(ref,sources,cache)
+            ref['check'] = check
+            if check!='located':
+                issues.append(ref['loc']+' / '+check)
+            anchors.append(f"{ref['src']} p.{ref.get('page',1)} {ref['loc']}")
+        if footer and pg.get('footer',True):
+            foot = dict(footer)
+            foot['text'] = (foot['text'].replace('{n}',str(n)).replace('{total}',str(len(pages)))
+                            .replace('{source}',pg.get('short_source',anchors[0])))
+            pg['items'].append(foot)
+        shapes,used = [],set()
+        for item in pg['items']:
+            if 'old' in item:
+                oi,sid = item['old']
+                if oi not in pg.get('from',[]):
+                    raise ValueError('old shape must come from a mapped slide')
+                old = next(x for x in prior[oi-1]['shapes'] if x['id']==sid)
+                if not old['text'].strip():
+                    raise ValueError('empty source shape')
+                item.setdefault('text',old['text'])
+            if 'image' in item:
+                files.add(item['image'])
+            if 'idx' in item:
+                if item['idx'] in used:
+                    raise ValueError(f'slide {n}: duplicate slot')
+                used.add(item['idx'])
+            if 'text' not in item and not 1<=item.get('ref',0)<=len(anchors):
+                raise ValueError(f'slide {n}: link each figure to a 1-based ref')
+            shapes.append(place(s,item,issues))
+        note = '\n'.join([pg['notes'],f"{pg['seconds']} s | "+pg['claim'],*anchors,pg['uncertainty']])
+        if s.notes_slide.notes_text_frame is None:
+            issues.append('no notes body slot; see plan')
+        else:
+            s.notes_slide.notes_text_frame.text = note
+        report['pages'].append(dict(number=n, layout_name=l.name,layout_part=str(l.part.partname),
+            master=str(l.slide_master.part.partname),claim=pg['claim'],evidence=pg['refs'],
+            uncertainty=pg['uncertainty'],changes=pg['changes'],original=pg.get('from',[]),
+            shapes=shapes,issues=issues))
+    target = out/'talk.pptx'
+    if target.resolve() in [Path(f).resolve() for f in files]:
+        raise ValueError('refusing to overwrite an input')
+    report['sha256'] = {f:sha(f) for f in sorted(files)}
+    tmp = out/'talk.tmp.pptx'
+    p.save(tmp)
+    back = Presentation(tmp)
+    if len(back.slides)!=len(pages):
+        raise ValueError('save count drift')
+    for slide,r in zip(back.slides,report['pages']):
+        if str(slide.slide_layout.part.partname)!=r['layout_part']:
+            raise ValueError('layout relationship drift')
+        if not slide.has_notes_slide or slide.notes_slide.notes_text_frame is None or r['claim'] not in slide.notes_slide.notes_text_frame.text:
+            r['issues'].append('check notes after save')
+    tmp.replace(target)
+    report['deck_sha256'] = sha(target)
+    report['build_seconds'] = round(time.monotonic()-started,3)
+    save(out/'plan.json', plan)
+    save(out/'mapping.json',report)
+    lines = ['# '+str(plan['case_id']), '']
+    for pg,r in zip(pages, report['pages']):
+        lines.extend([f"## {r['number']}. {pg['claim']} ({pg['seconds']} s)",'',
+                      f"{r['master']} → {r['layout_part']} / {r['layout_name']}",'',
+                      pg['notes'],'',pg['uncertainty'],'',str(pg['changes']),''])
+        for j,ref in enumerate(pg['refs'],1):
+            lines.append(f"- [{j}] {sources[ref['src']]} · p.{ref.get('page',1)} · {ref['loc']} — {ref['quote']} ({ref['check']})")
+        for it in pg['items']:
+            if it.get('label'):
+                lines.append(f"- {it['label']} → [{it['ref']}]")
+        lines.extend(['',*r['issues'],''])
+    (out/'evidence.md').write_text('\n'.join(lines),encoding='utf-8')
+    print('slides',len(pages),'build flags',len(report['issues'])+sum(len(x['issues']) for x in report['pages']))
+    return report
+
+if __name__ == '__main__':
+    compile_plan(sys.argv[1],Path(sys.argv[2]))
