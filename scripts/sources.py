@@ -64,7 +64,8 @@ def content(s):
     return ''
 
 def info(s):
-    d = dict(id=s.shape_id, name=s.name, inches=in_inches(geometry(s)), text=content(s))
+    d = dict(id=s.shape_id, name=s.name, inches=in_inches(geometry(s)), text=content(s),
+             shape_type=str(s.shape_type))
     if s.is_placeholder:
         d.update(idx=s.placeholder_format.idx, kind=str(s.placeholder_format.type))
     return d
@@ -157,9 +158,12 @@ def verify(ref, sources, cache):
         if pages and not 1 <= ref.get('page', 1) <= len(pages):
             return 'invalid page'
         return 'requires visual verification'
+    if 'page' not in ref and len(pages)>1:
+        return 'page not established'
     n = ref.get('page', 1)
-    if not 1 <= n <= len(pages):
+    if not isinstance(n,int) or not 1 <= n <= len(pages):
         return 'invalid page'
+    ref['page'] = n
     return 'located' if norm(ref['quote']) in norm(pages[n-1]) else 'quote not found on page'
 
 if __name__ == '__main__':

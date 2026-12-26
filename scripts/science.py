@@ -54,6 +54,62 @@ def compute(c,refs):
     ok=abs(actual-expected)<=tol and {a,b}<=allowed
     return dict(**c,computed=str(actual),operands_located={a,b}<=allowed,verified=ok)
 
+def row_check(item, refs, issues):
+    """Anchor the first table column or chart category to its own source excerpt."""
+    if 'table' in item:
+        rows = [(str(row[0]), row[1:]) for row in item['table'][1:]]
+    else:
+        chart = item['chart']
+        rows = [(str(label), [series[k] for series in chart['series'].values()])
+                for k, label in enumerate(chart['categories'])]
+    ids = item.get('row_refs')
+    if ids is not None and (len(ids)!=len(rows) or not all(
+            type(i) is int and 1<=i<=len(refs) for i in ids)):
+        raise ValueError(item['label']+' needs one valid 1-based row_refs index per category or data row')
+    labels = [norm(label) for label,_ in rows]
+    results = []
+    for i,(label, data) in enumerate(rows):
+        rid = ids[i] if ids is not None else item['ref']
+        ref = refs[rid-1]
+        numbers = [v for value in data if value is not None for v in values(value)]
+        if not numbers:
+            continue
+        record = dict(label=label, ref=rid, row=i+1, status='unresolved')
+        results.append(record)
+        if ref.get('check')!='located' or not labels[i] or labels.count(labels[i])>1:
+            continue
+        # Compare only unambiguous rows. Never align prose or unlabeled sequences by order.
+        lines = [ref['quote']] if ids is not None else re.split(r'[\n;；。]|(?<=\.)\s+',ref['quote'])
+        candidates=[]
+        for line in lines:
+            left = line.lstrip(' \t|')
+            if not norm(left).startswith(labels[i]):
+                continue
+            if label.isascii() and re.match(re.escape(label)+r'[a-zA-Z0-9_]',left,re.I):
+                continue
+            candidates.append(line)
+        if len(candidates)!=1:
+            continue
+        line=candidates[0]
+        # Omit the category itself, which can contain a year or group number.
+        tail=line.lstrip(' \t|')
+        if norm(tail[:len(label)])!=labels[i]:
+            continue
+        support=values(tail[len(label):])
+        if 'chart' in item and '%' in item['chart'].get('format',''):
+            support|={(a/100,'') for a,u in support if u=='%'}
+        if not support:
+            continue
+        missing=set(numbers)-support
+        record.update(source_row=line,status='mismatch' if missing else 'matched',
+                      absent=sorted(map(render_value,missing)))
+        if missing:
+            issues.append(f"{item['label']} / {label}: wrong row or units for "+', '.join(record['absent']))
+    if ids is not None and any(r['status']=='unresolved' for r in results):
+        issues.append(item['label']+': row evidence unresolved; check the original labels and units')
+    return results
+
+
 def check_page(pg):
     issues=[]
     refs=pg['refs']
@@ -75,6 +131,7 @@ def check_page(pg):
         else:
             anchors.add((Decimal(str(c['result'])),c.get('suffix','')))
     shown=values(pg['claim'])
+    bindings=[]
     for item in pg['items']:
         if item.get('role')=='footer':
             continue
@@ -88,8 +145,13 @@ def check_page(pg):
                     if val is not None:
                         observed|=values(val)
             shown|=observed
-            ref=refs[item['ref']-1]
-            supported=values(ref['quote']) if ref.get('check')=='located' else set()
+            rows=row_check(item,refs,issues)
+            bindings.append(dict(label=item['label'],rows=rows))
+            supported=set()
+            for rid in [item['ref'],*item.get('row_refs',[])]:
+                ref=refs[rid-1]
+                if ref.get('check')=='located':
+                    supported |= values(ref['quote'])
             if 'chart' in item and '%' in item['chart'].get('format',''):
                 supported|={(a/100,'') for a,u in supported if u=='%'}
                 anchors|=supported
@@ -99,5 +161,5 @@ def check_page(pg):
     difference=sorted(map(render_value,shown-anchors))
     if difference:
         issues.append('numbers needing explanation: '+', '.join(difference))
-    return dict(calculations=calculations,visible_numbers=sorted(map(render_value,shown)),
+    return dict(calculations=calculations,bindings=bindings,visible_numbers=sorted(map(render_value,shown)),
                 unanchored=difference,flags=issues)

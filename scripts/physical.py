@@ -49,6 +49,24 @@ def extract(path):
         return 'Poppler',result
     return 'unavailable',[]
 
+def table_cells(item, obj, words, sw, sh):
+    """Check each cell at its actual PPTX row/column boundary, allowing line wraps."""
+    x0,y,_,_=obj['box']
+    missing=[]
+    for i,height in enumerate(obj['rows']):
+        x=x0
+        for j,width in enumerate(obj['columns']):
+            expected=norm(str(item['table'][i][j]))
+            tokens=[t for left,top,right,bottom,t in words
+                    if x <= (left+right)*sw/2 < x+width and y <= (top+bottom)*sh/2 < y+height]
+            found=norm(''.join(tokens))
+            if expected != found:
+                missing.append(dict(row=i+1,column=j+1,expected=expected,read=found))
+            x+=width
+        y+=height
+    return missing
+
+
 def compare(root,plan,report):
     if report.get('failure') or not report.get('pdf_sha256'):
         return 'no current PDF'
@@ -67,12 +85,20 @@ def compare(root,plan,report):
         if not words:
             row['flags'].append('no extractable PDF words')
         with Image.open(root/'previews'/f'{i+1:03}.png') as preview:
-            for item,obj in zip(pg['items'],row['objects']):
+            for obj in row['objects']:
+                item=pg['items'][obj['item_index']]
                 x,y,w,h=obj['box']
                 a,b,c,d=x/sw,y/sh,(x+w)/sw,(y+h)/sh
                 name=obj['name']
                 region={'id':obj['id']}
                 row['region_checks'].append(region)
+                if 'table' in item:
+                    misses=table_cells(item,obj,words,sw,sh)
+                    region['cells_checked']=len(obj['rows'])*len(obj['columns'])
+                    region['cell_mismatches']=misses
+                    if misses:
+                        row['flags'].append(f'check PDF table cells: {name}, {len(misses)} mismatches')
+                    continue
                 if 'image' in item:
                     if imgs is not None:
                         overlap=max([max(0,min(c,u)-max(a,l))*max(0,min(d,v)-max(b,t))

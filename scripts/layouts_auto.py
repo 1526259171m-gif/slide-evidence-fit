@@ -94,9 +94,15 @@ def choose(p,pg,items):
 
 def expand(plan):
     p=Presentation(plan['template'])
+    samples=list(p.slides)
     W,H=in_inches([p.slide_width,p.slide_height])
     style=plan.get('style',{})
     for n,pg in enumerate(plan['pages'],1):
+        if pg.get('sample'):
+            sample_page=pg['sample']['page']
+            if not 1<=sample_page<=len(samples):
+                raise ValueError(f'slide {n}: template sample page out of range')
+            pg.setdefault('layout',layouts(p).index(samples[sample_page-1].slide_layout))
         if 'items' in pg:
             if not pg.get('footer',True) or not plan.get('auto_footer') or plan.get('footer') or any(
                     x.get('role')=='footer' for x in pg['items']):

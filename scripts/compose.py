@@ -1,5 +1,6 @@
 """Compile a reviewed plan into an editable PPTX and evidence ledger."""
 import collections.abc
+from copy import deepcopy
 import math
 import platform
 import sys
@@ -15,9 +16,11 @@ from pptx.chart.data import CategoryChartData
 from pptx.enum.chart import XL_CHART_TYPE
 from pptx.enum.text import MSO_AUTO_SIZE, MSO_ANCHOR, PP_ALIGN
 from pptx.enum.dml import MSO_THEME_COLOR
+from pptx.enum.shapes import PP_PLACEHOLDER
 from pptx.util import Inches, Pt
 from pptx.oxml.ns import qn
 from sources import geometry, in_inches, inventory, layouts, read, save, sha, verify
+from sample_marks import apply_sample
 
 def fit(text, size, floor, w, h, frame):
     width = max(1, (w-frame.margin_left-frame.margin_right)/12700)
@@ -90,6 +93,18 @@ def add_image(slide, ph, box, item, issues):
     pic.left, pic.top = x+(w-width)//2, y+(h-height)//2
     pic._element.nvPicPr.cNvPr.set('descr', item['label'])
     return pic
+
+def bind_content_slot(ph, obj):
+    """Attach the original generic content slot to its populated picture or graphic frame."""
+    if ph is None or obj.is_placeholder or ph.placeholder_format.type != PP_PLACEHOLDER.OBJECT:
+        return
+    original=ph._element
+    marker=original.xpath('./p:nvSpPr/p:nvPr/p:ph')[0]
+    node=obj._element
+    node.xpath('./*/p:nvPr')[0].insert(0,deepcopy(marker))
+    node.xpath('./*/p:cNvPr')[0].set('id',str(ph.shape_id))
+    original.getparent().replace(original,node)
+
 
 def place(slide, item, issues):
     if 'target' in item:
@@ -211,6 +226,7 @@ def place(slide, item, issues):
         if 'minimum' in spec:
             chart.value_axis.minimum_scale = spec['minimum']
     if kind!='text':
+        bind_content_slot(ph, obj)
         obj.name = item['label']
     return dict(id=obj.shape_id,kind=kind,name=obj.name,slot=item.get('idx'),native_slot=obj.is_placeholder,
                 inches=in_inches(geometry(obj)),pt=size,container=in_inches(box))
@@ -229,7 +245,7 @@ def compile_plan(path, out):
     sources = plan['sources']
     files = set(sources.values()) | {plan['template']}
     report = dict(case_id=plan['case_id'],audience=plan['audience'],seconds=sum(x['seconds'] for x in pages),
-                  version='2.0',python=platform.python_version(),pptx=pptx.__version__,
+                  version='3.0',python=platform.python_version(),pptx=pptx.__version__,
                   issues=[],pages=[],status='draft; review required')
     if report['seconds']>plan['budget']:
         report['issues'].append('over time budget')
@@ -240,7 +256,7 @@ def compile_plan(path, out):
         mapped = {i for pg in pages for i in pg.get('from',[])}
         retired = {int(i) for i in plan.get('retired',{})}
         expected = set(range(1,len(prior)+1))
-        if (mapped|retired)!=expected or mapped & retired:
+        if (mapped|retired)!=expected or mapped & retired or any(not str(reason).strip() for reason in plan.get('retired',{}).values()):
             raise ValueError('account for every old slide via from or retired, without conflict')
         report['retired'] = plan.get('retired',{})
     if native:
@@ -253,6 +269,7 @@ def compile_plan(path, out):
             raise ValueError('start and target have different designs; switch to template migration')
         if len(p.slides)!=len(pages):
             raise ValueError('native_edit requires fixed page count')
+    samples = list(p.slides) if not native else []
     # Drop sample slide relationships only in migration mode.
     refs = p.slides._sldIdLst
     for r in ([] if native else list(refs)):
@@ -274,6 +291,10 @@ def compile_plan(path, out):
             raise ValueError(f'slide {n}: use zero-based flattened layout index')
         l = ls[pg['layout']]
         s = p.slides[n-1] if native else p.slides.add_slide(l)
+        rule = pg.get('sample',plan.get('samples',{}).get(str(pg['layout'])))
+        if native and rule:
+            raise ValueError('native_edit already retains existing artwork; remove sample rules')
+        marks = apply_sample(s, samples, rule)
         if native and (pg.get('from')!=[n] or s.slide_layout!=l):
             raise ValueError(f'page {n}: native_edit preserves original order and layout')
         if not native and any('target' in it for it in pg['items']):
@@ -285,7 +306,7 @@ def compile_plan(path, out):
             ref['check'] = check
             if check!='located':
                 issues.append(ref['loc']+' / '+check)
-            anchors.append(f"{ref['src']} p.{ref.get('page',1)} {ref['loc']}")
+            anchors.append(f"{ref['src']} p.{ref.get('page','?')} {ref['loc']}")
         if footer and pg.get('footer',True):
             foot = dict(footer)
             foot['role']='footer'
@@ -315,7 +336,12 @@ def compile_plan(path, out):
                 used.add(item['idx'])
             if 'text' not in item and not 1<=item.get('ref',0)<=len(anchors):
                 raise ValueError(f'slide {n}: link each figure to a 1-based ref')
-            shapes.append(place(s,item,issues))
+            placed = place(s,item,issues)
+            if 'ref' in item:
+                placed['ref'] = item['ref']
+            if item.get('row_refs'):
+                placed['row_refs'] = item['row_refs']
+            shapes.append(placed)
         if native:
             untouched=[x.shape_id for x in s.shapes if x.shape_id not in {v['id'] for v in shapes}]
             pg['untouched_ids']=untouched
@@ -325,11 +351,17 @@ def compile_plan(path, out):
         if s.notes_slide.notes_text_frame is None:
             issues.append('no notes body slot; see plan')
         else:
+            if pg.get('preserve_notes'):
+                if not prior or not pg.get('from'):
+                    raise ValueError('preserve_notes needs old slide numbers in from')
+                old_notes = [prior[j-1]['notes'] for j in pg['from'] if prior[j-1]['notes'].strip()]
+                if old_notes:
+                    note += '\n\n' + '\n\n'.join(old_notes)
             s.notes_slide.notes_text_frame.text = note
         report['pages'].append(dict(number=n, layout_name=l.name,layout_part=str(l.part.partname),
             master=str(l.slide_master.part.partname),claim=pg['claim'],evidence=pg['refs'],
             uncertainty=pg['uncertainty'],changes=pg['changes'],original=pg.get('from',[]),
-            shapes=shapes,issues=issues))
+            shapes=shapes,sample_marks=marks,issues=issues))
     target = out/'talk.pptx'
     if target.resolve() in [Path(f).resolve() for f in files]:
         raise ValueError('refusing to overwrite an input')
@@ -355,7 +387,7 @@ def compile_plan(path, out):
                       f"{r['master']} → {r['layout_part']} / {r['layout_name']}",'',
                       pg['notes'],'',pg['uncertainty'],'',str(pg['changes']),''])
         for j,ref in enumerate(pg['refs'],1):
-            lines.append(f"- [{j}] {sources[ref['src']]} · p.{ref.get('page',1)} · {ref['loc']} — {ref['quote']} ({ref['check']})")
+            lines.append(f"- [{j}] {sources[ref['src']]} · p.{ref.get('page','?')} · {ref['loc']} — {ref['quote']} ({ref['check']})")
         for it in pg['items']:
             if it.get('label'):
                 lines.append(f"- {it['label']} → [{it['ref']}]")

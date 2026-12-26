@@ -13,6 +13,7 @@ from pptx import Presentation
 from pptx.opc.constants import RELATIONSHIP_TYPE as RT
 from sources import geometry, in_inches, layouts, norm, pdf_text, read, save, sha
 from PIL import Image, ImageDraw
+from sample_marks import signature
 
 def export(deck, pdf, engine):
     exe = shutil.which('soffice') or shutil.which('libreoffice')
@@ -141,6 +142,15 @@ def inspect(root, report):
         if notes is None or norm(pg['notes']) not in norm(notes.text) or norm(pg['claim']) not in norm(notes.text):
             issues.append('missing or displaced notes')
         by_id = {s1.shape_id:s1 for s1 in s.shapes}
+        rec['sample_marks'] = []
+        for mark in ledger['pages'][i].get('sample_marks', []):
+            kept = by_id.get(mark['id'])
+            intact = kept is not None and signature(kept,s) == mark['signature']
+            rec['sample_marks'].append(dict(**mark, intact=intact))
+            if not intact:
+                issues.append('template sample mark missing or changed: '+mark['name'])
+            elif kept.has_text_frame:
+                rec['expected_text'] += kept.text.splitlines()
         if plan.get('native_edit'):
             for sid in pg.get('untouched_ids',[]):
                 retained=by_id.get(sid)
@@ -149,7 +159,7 @@ def inspect(root, report):
                 elif retained.has_text_frame and retained.text:
                     rec['expected_text']+=retained.text.splitlines()
         seen = []
-        for entry,item in zip(ledger['pages'][i]['shapes'],pg['items']):
+        for index,(entry,item) in enumerate(zip(ledger['pages'][i]['shapes'],pg['items'])):
             obj = by_id.get(entry['id'])
             if obj is None:
                 issues.append('lost object '+entry['name'])
@@ -159,13 +169,18 @@ def inspect(root, report):
                 issues.append('unknown geometry '+obj.name)
                 continue
             x,y,w,h = box
-            rec['objects'].append(dict(id=obj.shape_id,box=in_inches(box),name=obj.name))
+            rec['objects'].append(dict(id=obj.shape_id,box=in_inches(box),name=obj.name,
+                                       item_index=index))
             if min(x,y)<-1270 or x+w>deck.slide_width+1270 or y+h>deck.slide_height+1270:
                 issues.append('outside '+obj.name)
             if obj.is_placeholder:
                 idx = obj.placeholder_format.idx
                 if idx!=entry['slot'] or l.placeholders.get(idx) is None:
                     issues.append('slot mismatch '+obj.name)
+                if sum(ph.placeholder_format.idx==idx for ph in s.placeholders)!=1:
+                    issues.append('duplicate placeholder '+str(idx))
+            elif entry['native_slot']:
+                issues.append('lost placeholder binding '+obj.name)
             for oid,a,b,c,d in seen:
                 area=max(0,min(x+w,a+c)-max(x,a))*max(0,min(y+h,b+d)-max(y,b))
                 if area>0.02*min(w*h,c*d):
@@ -186,6 +201,8 @@ def inspect(root, report):
                     issues.append('distortion or crop '+obj.name)
             elif 'table' in item:
                 actual=[[c.text for c in row.cells] for row in obj.table.rows]
+                rec['objects'][-1]['columns'] = in_inches([c.width for c in obj.table.columns])
+                rec['objects'][-1]['rows'] = in_inches([r.height for r in obj.table.rows])
                 if actual!=[[str(v) for v in row] for row in item['table']]:
                     issues.append('table mismatch '+obj.name)
                 rec['expected_text'] += [v for row in actual for v in row]
@@ -220,6 +237,7 @@ def run(root, engine='auto'):
             for f in files+[Path(d)/'contact.png']:
                 f.replace(preview/f.name)
         report['render']='exported; visual inspection needed'
+        report['contact_sha256']=sha(preview/'contact.png')
         report['pdf_count']=len(files)
         if len(files)!=len(report['slides']):
             report['flags'].append('PDF page count mismatch')

@@ -1,6 +1,7 @@
 """Workflow entry point. Paths in plans are relative to the invoking working directory."""
 import collections.abc
 import json
+import re
 import sys
 import shutil
 import time
@@ -24,6 +25,12 @@ def scan(folder,cache):
         catalog.append(record)
         dest=cache/f'{i:02}'
         try:
+            if f.name=='case.json':
+                case=read(f)
+                contract=case.get('output_contract',{})
+                record['case_id']=case.get('case_id')
+                record['fields']=list(dict.fromkeys(required(contract)))
+                save(cache/'contract.json',dict(case_id=case.get('case_id'),output_contract=contract))
             if ext=='.pptx':
                 data=inventory(f,dest/'media')
                 save(dest/'inventory.json',data)
@@ -31,6 +38,7 @@ def scan(folder,cache):
                 record['size_in']=data['size']
                 record['layouts']={l['layout']:l['name'] for l in data['layouts']}
                 record['titles']=[next((s['text'][:100] for s in pg['shapes'] if 'TITLE' in s.get('kind','')), '') for pg in data['slides']]
+                record['sample_layouts']=[pg['layout'] for pg in data['slides']]
             elif ext in {'.pdf','.txt','.md','.tex','.csv','.tsv','.json'}:
                 pages=texts(f)
                 dest.mkdir(exist_ok=True,parents=True)
@@ -125,6 +133,12 @@ def summarize(plan,out,ledger,audit,old=None):
             flags.append('missing change reason')
         if pg['seconds']<=0:
             flags.append('invalid speaking time')
+        note=pg['notes']
+        cjk=len(re.findall(r'[\u3400-\u9fff]',note))
+        words=len(re.findall(r'[A-Za-z0-9]+(?:[.\-][A-Za-z0-9]+)*',note))
+        estimated_s=round(60*(cjk/220+words/130),1)
+        if estimated_s>pg['seconds']*1.15:
+            flags.append(f'notes may exceed speaking time: {estimated_s}s vs {pg["seconds"]}s')
         source_titles=[]
         for j in pg.get('from',[]):
             if j<=len(original):
@@ -136,7 +150,7 @@ def summarize(plan,out,ledger,audit,old=None):
             seen.add(n)
         pages.append(dict(page=n,role=pg.get('role','unspecified'),claim=pg['claim'],old=source_titles,
                           changes=pg['changes'],uncertainty=pg['uncertainty'],seconds=pg['seconds'],
-                          decision=pg.get('decision'),selection=pg.get('selection'),numerics=info,
+                          estimated_note_seconds=estimated_s,decision=pg.get('decision'),selection=pg.get('selection'),numerics=info,
                           flags=flags,visual_review=pg.get('visual_review','pending')))
     global_flags=list(ledger['issues'])+audit['flags']
     if audit.get('failure'):
@@ -150,6 +164,8 @@ def summarize(plan,out,ledger,audit,old=None):
         if not plan.get('excluded',{}).get(key):
             global_flags.append('no evidence link or reason for exclusion: '+key)
     stats=dict(slides=len(pages),seconds=ledger['seconds'],refs=sum(len(p['refs']) for p in plan['pages']),
+        estimated_note_seconds=round(sum(p['estimated_note_seconds'] for p in pages),1),
+        marks=sum(len(p.get('sample_marks',[])) for p in ledger['pages']),
         located=sum(r.get('check')=='located' for p in plan['pages'] for r in p['refs']),
         native_slots=sum(s['native_slot'] for p in ledger['pages'] for s in p['shapes']),
         objects=sum(len(p['shapes']) for p in ledger['pages']),
@@ -187,16 +203,18 @@ def build(path,folder,engine='auto'):
     plan=read(path)
     if plan.get('native_edit') and any('items' not in p for p in plan['pages']):
         raise ValueError('native_edit requires explicit items and layout on every page')
-    if 'answers' in plan:
-        answers=plan.pop('answers')
-        if not isinstance(answers,dict):
-            raise ValueError('answers must be a result object')
-        answers['case_id']=plan['case_id']
-        save(out/'result.json',answers)
-    elif not (out/'result.json').exists():
-        save(out/'result.json',{'case_id':plan['case_id'],'status':'partial','limitations':['Draft only. Complete the original output_contract.']})
-    else:
-        print('Existing result.json kept; check all fields against the latest build.')
+    answers=plan.pop('answers',None)
+    if answers is not None and not isinstance(answers,dict):
+        raise ValueError('answers must be a result object')
+    if old and old.get('case_id')!=plan['case_id']:
+        raise ValueError('Use a separate output directory for each case')
+    inputs=[path,plan['template'],*plan['sources'].values()]
+    if plan.get('start'):
+        inputs.append(plan['start'])
+    inputs.extend(it['image'] for pg in plan['pages'] for it in pg.get('items',pg.get('blocks',[]))
+                  if isinstance(it,dict) and 'image' in it)
+    if any(out.resolve() in Path(f).resolve().parents for f in inputs):
+        raise ValueError('Keep input files and original plan outside the output directory')
     resolve(plan)
     expand(plan)
     from tempfile import TemporaryDirectory
@@ -205,6 +223,23 @@ def build(path,folder,engine='auto'):
         save(resolved,plan)
         ledger=compile_plan(resolved,out)
     plan=read(out/'plan.json')
+    if answers is not None:
+        answers['case_id']=plan['case_id']
+        save(out/'result.json',answers)
+    elif not (out/'result.json').exists():
+        save(out/'result.json',{'case_id':plan['case_id'],'status':'partial','limitations':['Draft only. Complete the original output_contract.']})
+    else:
+        print('Existing result.json kept; check all fields against the latest build.')
+    # A retry can lose its renderer. Retire only previously generated, hash-matched exports.
+    if (out/'audit.json').is_file():
+        previous=read(out/'audit.json')
+        paths=[(out/'talk.pdf',previous.get('pdf_sha256'))]
+        paths.extend((out/'previews'/f"{row['number']:03}.png",row.get('preview_sha256'))
+                     for row in previous.get('slides',[]))
+        paths.append((out/'previews'/'contact.png',previous.get('contact_sha256')))
+        for file,digest in paths:
+            if digest and file.is_file() and sha(file)==digest:
+                file.unlink()
     try:
         audit=run(out,engine)
     except Exception as e:

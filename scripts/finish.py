@@ -15,10 +15,13 @@ def check_schema(value,schema,path,errors):
     if isinstance(schema.get('enum'),list) and value not in schema['enum']:
         errors.append(path+' not in allowed values')
     if isinstance(value,dict):
-        for k,sub in schema.get('properties',{}).items():
-            if k not in value and k in schema.get('required',[]):
-                errors.append(path+'.'+k+' required')
-            elif k in value:
+        required_keys=schema.get('required')
+        for key in required_keys if isinstance(required_keys,list) else []:
+            if isinstance(key,str) and key not in value:
+                errors.append(path+'.'+key+' required')
+        properties=schema.get('properties',{})
+        for k,sub in properties.items() if isinstance(properties,dict) else []:
+            if k in value:
                 check_schema(value[k],sub,path+'.'+k,errors)
     if isinstance(value,list):
         if len(value)<schema.get('minItems',0) or len(value)>schema.get('maxItems',float('inf')):
@@ -33,8 +36,12 @@ def required(contract):
                 yield v
             elif isinstance(v,dict) and isinstance(v.get('name'),str):
                 yield v['name']
+            elif isinstance(v,dict) and isinstance(v.get('key'),str):
+                yield v['key']
+            elif isinstance(v,dict) and isinstance(v.get('field'),str):
+                yield v['field']
     elif isinstance(contract,dict):
-        if 'properties' in contract:
+        if isinstance(contract.get('properties'),dict):
             yield from contract['properties']
         elif any(k in contract for k in ('fields','required_fields','required')):
             for k in ('fields','required_fields','required'):
@@ -76,6 +83,10 @@ def validate(case_path,root):
                 missing.append('stale export or audit: '+f)
         if m['deck_sha256']!=a['deck_sha256']:
             missing.append('stale page map')
+        if a.get('contact_sha256'):
+            thumb=root/'previews'/'contact.png'
+            if not thumb.is_file() or sha(thumb)!=a['contact_sha256']:
+                missing.append('stale or absent contact sheet')
         if a.get('failure') or len(m['pages'])!=a.get('pdf_count') or len(m['pages'])!=len(a['slides']):
             missing.append('incomplete render or slide count mismatch')
         warnings.extend(m['issues']+a['flags'])
@@ -89,6 +100,8 @@ def validate(case_path,root):
         review=read(root/'review.json')
         if (root/'talk.pptx').exists() and review['pptx_sha256']!=sha(root/'talk.pptx'):
             missing.append('outdated review')
+        if (root/'talk.pdf').exists() and review.get('pdf_sha256')!=sha(root/'talk.pdf'):
+            missing.append('outdated PDF review')
         warnings+=review['flags']
         for p in review['pages']:
             warnings.extend(f"page {p['page']}: {v}" for v in p['flags'])
