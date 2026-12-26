@@ -35,6 +35,12 @@ def choose(p,pg,items):
     ls=layouts(p)
     cover=pg.get('role')=='cover'
     kinds=list(map(name,items))
+    aspects={}
+    for k,kind in enumerate(kinds):
+        if kind=='image':
+            from PIL import Image
+            with Image.open(items[k]['image']) as src:
+                aspects[k]=src.height/src.width if src.getexif().get(274) in (5,6,7,8) else src.width/src.height
     options=[]
     for i,l in enumerate(ls):
         if 'layout' in pg and i!=pg['layout']:
@@ -70,6 +76,15 @@ def choose(p,pg,items):
                 score+=match(kind,role(ph))
                 x,y,w,h=rects[k]
                 score+=min(5,w*h/6)
+                # Prefer a wide figure slot when a tall one would waste most of the area.
+                if kind=='image' and items[k].get('image'):
+                    aspect=aspects[k]
+                    score+=7*min(aspect*h/w,w/(aspect*h))
+                if kind=='table':
+                    nr,nc=len(items[k]['table']),len(items[k]['table'][0])
+                    floor=items[k].get('min_pt',items[k].get('pt',16))
+                    score-=8*max(0,nr*1.25*floor/(72*h)-1)
+                    score-=4*max(0,nc*3*floor/(72*w)-1)
                 if x<0 or y<0 or (x+w)>p.slide_width/914400+.01 or (y+h)>p.slide_height/914400+.01:
                     score-=50
                 if k and x+.03<rects[k-1][0]:
@@ -118,6 +133,8 @@ def expand(plan):
                 item={**style.get('body',{}),**item}
             if 'table' in item:
                 item={**style.get('table',{}),**item}
+            if 'chart' in item:
+                item={**style.get('chart',{}),**item}
             items.append(item)
         if len(items)>3:
             raise ValueError(f'slide {n}: use explicit items for more than three blocks')

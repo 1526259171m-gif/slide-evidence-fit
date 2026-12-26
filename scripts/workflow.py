@@ -110,13 +110,17 @@ def summarize(plan,out,ledger,audit,old=None):
     original=inventory(plan['start'])['slides'] if plan.get('start') else []
     for n,(pg,r) in enumerate(zip(plan['pages'],ledger['pages']),1):
         row=next((s for s in audit['slides'] if s['number']==n),{})
-        info=check_page(pg)
+        info=check_page(pg,plan['sources'])
         flags=list(dict.fromkeys(r['issues']+info['flags']+row.get('flags',[])))
         if not row.get('preview_sha256'):
             flags.append('preview unavailable')
         for ref in pg['refs']:
             used.setdefault(ref['src'],set()).add(n)
         for item in pg['items']:
+            if 'image' in item:
+                original=Path(plan['sources'][pg['refs'][item['ref']-1]['src']])
+                if original.suffix.lower() in {'.png','.jpg','.jpeg','.tiff','.tif','.bmp','.webp'} and sha(original)!=sha(item['image']):
+                    flags.append('image differs from linked original; verify any transformation: '+item['label'])
             if 'image' in item and Path(item['image']+'.json').is_file():
                 meta=read(item['image']+'.json')
                 if 'image_sha256' in meta:
@@ -125,7 +129,7 @@ def summarize(plan,out,ledger,audit,old=None):
                     if meta['image_sha256']!=sha(item['image']) or meta['sha256']!=sha(plan['sources'][ref['src']]) or meta['page']!=ref.get('page'):
                         flags.append('crop provenance mismatch: '+item['label'])
         for k,item in enumerate(pg['items']):
-            if 'label' in item and not any(item['label'] in v.get('text','') for v in pg['items']):
+            if 'label' in item and not any(item['label'] in v.get('text','') for v in pg['items'] if v.get('role')!='footer'):
                 flags.append('verify visible caption or cross-reference for '+item['label'])
         if not pg.get('uncertainty','').strip():
             flags.append('missing uncertainty')
@@ -172,6 +176,8 @@ def summarize(plan,out,ledger,audit,old=None):
         unanchored=sum(len(p['numerics']['unanchored']) for p in pages),
         pdf_pages=audit.get('pdf_count',0),build_s=ledger['build_seconds'],review_s=audit.get('review_seconds'),
         flagged_pages=[p['page'] for p in pages if p['flags']])
+    cells=[c for p in pages for b in p['numerics']['bindings'] for c in b['cells']]
+    stats['source_cells']={s:sum(c['status']==s for c in cells) for s in ('matched','mismatch','unresolved')}
     report=dict(case_id=plan['case_id'],stats=stats,flags=global_flags,pages=pages,
                 sources={k:sorted(v) for k,v in used.items()},unused=unused,excluded=plan.get('excluded',{}),
                 crops=crops,template_masters=template['masters'],physical_engine=audit.get('physical_engine'),
@@ -180,6 +186,8 @@ def summarize(plan,out,ledger,audit,old=None):
         report['previous']=dict(stats=old['stats'],pptx_sha256=old['pptx_sha256'],
             page_flags={str(p['page']):p['flags'] for p in old['pages'] if p['flags']})
     save(out/'review.json',report)
+    from handoff import dossier
+    dossier(plan,out,ledger,audit,report)
     lines=['# '+str(plan['case_id']),'',f"{plan['audience']} · {ledger['seconds']}/{plan['budget']} s",'',
            *global_flags,'']
     for p,r in zip(pages,ledger['pages']):

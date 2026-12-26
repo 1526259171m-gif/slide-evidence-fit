@@ -53,10 +53,10 @@ def required(contract):
         else:
             yield from contract
 
-def validate(case_path,root):
+def validate(case_path,root,proposed=None):
     case=read(case_path)
     root=Path(root)
-    result=read(root/'result.json')
+    result=proposed[0] if proposed else read(root/'result.json')
     missing=[]
     warnings=[]
     if not isinstance(result,dict):
@@ -70,6 +70,20 @@ def validate(case_path,root):
             missing.append('unfilled field: '+str(key))
     if 'case_id' not in case or result.get('case_id')!=case['case_id']:
         missing.append('case_id mismatch')
+    if result.get('limitations')==['Draft only. Complete the original output_contract.']:
+        missing.append('unchanged result stub')
+    if (root/'dossier.json').is_file():
+        d=read(root/'dossier.json')
+        if d.get('case_id')!=case.get('case_id'):
+            missing.append('dossier case mismatch')
+        for name,h in d.get('artifact_sha256',{}).items():
+            file=root/name
+            if not file.is_file() or sha(file)!=h:
+                missing.append('dossier outdated: '+name)
+        for src in d['sources'].values():
+            path=Path(src['path'])
+            if not path.is_file() or sha(path)!=src['sha256']:
+                missing.append('source missing or changed since build: '+str(path))
     for name in ['talk.pptx','talk.pdf','mapping.json','audit.json','plan.json','evidence.md']:
         if not (root/name).is_file():
             missing.append('absent: '+name)
@@ -105,10 +119,10 @@ def validate(case_path,root):
         warnings+=review['flags']
         for p in review['pages']:
             warnings.extend(f"page {p['page']}: {v}" for v in p['flags'])
-        if not (root/'inspection.json').exists():
+        if proposed is None and not (root/'inspection.json').exists():
             warnings.append('record actual page-by-page inspection in inspection.json')
         else:
-            sign=read(root/'inspection.json')
+            sign=proposed[1] if proposed else read(root/'inspection.json')
             if sign.get('pdf_sha256')!=review.get('pdf_sha256') or sign.get('pptx_sha256')!=review.get('pptx_sha256'):
                 missing.append('inspection hashes do not match current files')
             pages=sign.get('pages',[])

@@ -32,7 +32,7 @@ def fixture():
                 blocks=[dict(table=[['Group','Width (px)'],['A',300],['B',600]],
                              label='Width table',ref=1,pt=18),
                         dict(chart=dict(categories=['A','B'],series={'Width':[300,600]},
-                                        unit='px',minimum=0),label='Width plot',ref=1)])
+                                        unit='px',minimum=0),label='Width plot',ref=1,source_columns=['Width (px)'],pt=15)])
     plan = dict(case_id='synthetic-row-binding',template='target.pptx',sources={'D':'width.csv'},
                 samples={'3':dict(page=1,ids=[mark.shape_id,stamp.shape_id])},
                 count=1,budget=20,audience='lab',pages=[page],style={'title':{'pt':30}})

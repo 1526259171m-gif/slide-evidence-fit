@@ -110,7 +110,7 @@ def row_check(item, refs, issues):
     return results
 
 
-def check_page(pg):
+def check_page(pg,sources=None):
     issues=[]
     refs=pg['refs']
     anchors=set()
@@ -146,7 +146,14 @@ def check_page(pg):
                         observed|=values(val)
             shown|=observed
             rows=row_check(item,refs,issues)
-            bindings.append(dict(label=item['label'],rows=rows))
+            from cells import bind
+            cells=bind(item,refs[item['ref']-1],sources,values) if sources else []
+            bindings.append(dict(label=item['label'],rows=rows,cells=cells))
+            for cell in cells:
+                if cell['status']=='mismatch':
+                    issues.append(f"{item['label']} / {cell['group']} / {cell['field']}: source {cell['source_value']} vs shown {cell['shown']}")
+            if any(c['status']=='unresolved' for c in cells) or ('source_columns' in item and not cells):
+                issues.append(item['label']+': unresolved cell mapping; check headers, groups, units or multirow source')
             supported=set()
             for rid in [item['ref'],*item.get('row_refs',[])]:
                 ref=refs[rid-1]
@@ -161,5 +168,8 @@ def check_page(pg):
     difference=sorted(map(render_value,shown-anchors))
     if difference:
         issues.append('numbers needing explanation: '+', '.join(difference))
-    return dict(calculations=calculations,bindings=bindings,visible_numbers=sorted(map(render_value,shown)),
+    note_gap=sorted(map(render_value,values(pg['notes'])-anchors-shown))
+    if note_gap:
+        issues.append('additional numbers in presenter notes: '+', '.join(note_gap))
+    return dict(calculations=calculations,bindings=bindings,notes_only_unanchored=note_gap,visible_numbers=sorted(map(render_value,shown)),
                 unanchored=difference,flags=issues)

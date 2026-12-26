@@ -13,7 +13,7 @@ from PIL import Image, ImageOps
 import pptx
 from pptx import Presentation
 from pptx.chart.data import CategoryChartData
-from pptx.enum.chart import XL_CHART_TYPE
+from pptx.enum.chart import XL_CHART_TYPE,XL_LEGEND_POSITION
 from pptx.enum.text import MSO_AUTO_SIZE, MSO_ANCHOR, PP_ALIGN
 from pptx.enum.dml import MSO_THEME_COLOR
 from pptx.enum.shapes import PP_PLACEHOLDER
@@ -220,11 +220,31 @@ def place(slide, item, issues):
             obj = slide.shapes.add_chart(typ,*box,data)
         chart = obj.chart
         chart.has_legend = len(spec['series'])>1
-        if spec.get('unit'):
+        if chart.has_legend:
+            chart.legend.position=getattr(XL_LEGEND_POSITION,spec.get('legend','BOTTOM'))
+            chart.legend.include_in_layout=False
+        axis=bool(chart.plots[0]._element.findall(qn('c:axId')))
+        if not axis and (spec.get('unit') or 'minimum' in spec):
+            issues.append('no value axis; state chart unit in visible caption: '+item['label'])
+        if spec.get('unit') and axis:
             chart.value_axis.has_title = True
             chart.value_axis.axis_title.text_frame.text = spec['unit']
-        if 'minimum' in spec:
+        if 'minimum' in spec and axis:
             chart.value_axis.minimum_scale = spec['minimum']
+        if 'pt' in item:
+            size=item['pt']
+            chart.font.size=Pt(size)
+            if chart.has_legend:
+                chart.legend.font.size=Pt(size)
+            if axis:
+                for ax in (chart.value_axis,chart.category_axis):
+                    ax.tick_labels.font.size=Pt(size)
+                if spec.get('unit'):
+                    chart.value_axis.axis_title.text_frame.paragraphs[0].font.size=Pt(size)
+        if 'show_title' in spec:
+            chart.has_title=bool(spec['show_title'])
+            if chart.has_title:
+                chart.chart_title.text_frame.text=spec.get('title',item['label'])
     if kind!='text':
         bind_content_slot(ph, obj)
         obj.name = item['label']
@@ -245,7 +265,7 @@ def compile_plan(path, out):
     sources = plan['sources']
     files = set(sources.values()) | {plan['template']}
     report = dict(case_id=plan['case_id'],audience=plan['audience'],seconds=sum(x['seconds'] for x in pages),
-                  version='3.0',python=platform.python_version(),pptx=pptx.__version__,
+                  version='4.0',python=platform.python_version(),pptx=pptx.__version__,
                   issues=[],pages=[],status='draft; review required')
     if report['seconds']>plan['budget']:
         report['issues'].append('over time budget')
@@ -334,7 +354,7 @@ def compile_plan(path, out):
                 if item['idx'] in used:
                     raise ValueError(f'slide {n}: duplicate slot')
                 used.add(item['idx'])
-            if 'text' not in item and not 1<=item.get('ref',0)<=len(anchors):
+            if ('text' not in item or 'ref' in item) and not 1<=item.get('ref',0)<=len(anchors):
                 raise ValueError(f'slide {n}: link each figure to a 1-based ref')
             placed = place(s,item,issues)
             if 'ref' in item:

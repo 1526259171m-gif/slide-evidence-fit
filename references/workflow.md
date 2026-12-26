@@ -42,6 +42,21 @@ review.json 的 numerics.bindings 列出逐行定位、未命中数字和单位�
 
 ## 导出、记录与提交
 
+### 列名、单位和读图检查
+
+- 表格和类别图的主引用尽量指向 CSV/TSV，第一列是组名，第一行为标题。脚本用文件里的原值独立查找每行和每列。其他材料只解析引文中列数一致、以制表符、竖线、逗号或分号分隔的矩形表。source_rc 从 1 开始，按非空记录计数并包含表头，target_data_rc 只数数据区。依据 notes_only_unanchored 核对讲稿中新出现的数值。
+- 例如图表序列为「早期」「晚期」，源列为 Early、Late，在项目中并列写 `"label":"图 2","ref":1,"source_columns":["Early","Late"],"pt":16`。同名列、缺值、歧义组名、单位换算与非矩形表须逐项回查。没有 cells 记录表示没有逐格证据。数字相同也要看分母、时间窗与单位。CSV 整表只有一页，loc 写实际行列。DOCX 文本按一份逻辑单元核验，loc 另写章节和段落。
+- style.chart.pt 设新建图的坐标、图例字号。chart.legend 默认 BOTTOM，可设 RIGHT，关闭覆盖绘图区。指定坐标单位用 chart.unit，无轴图请改用图注。真实 PDF 中 pdf_fonts、pdf_pt_range 按对象区域提取，Poppler 降级时无逐区字体。旋转文字可能拆字，低于指定下限的 94% 会提示。检查字体子集名称、上标和旋转轴，避免把字形度量差异直接判成字号错误。
+- appearance 为源图与导出图区域缩到 32×32 的粗略差异。忽略透明像素，RGB 平均绝对差超过 12 或灰度差至少 40 的面积超过 6.5% 时提示。阈值仅用于查错，细线、小字和局部修改须放大复核。源图为独立图片时再比文件散列，原图经过必要变换须写原因。
+
+### 从页码回到来源
+
+默认从工作区 index/catalog.json 按文件散列读取页数，可用计划根字段 catalog 改路径。dossier.json 的 cited_on 将原页映射到汇报页，uncited_ranges 只说明哪些页没有直接引用。对照 input_files_outside_map 排查漏读附件。多篇文章按各自研究对象、实验和限制分别记录，再写综合判断。不得为了消除未引范围而添加无关引文。
+
+`python "$S/handoff.py" prepare /input/case.json "$O" review1` 在全新工作目录生成草稿。填写两个文件，按原任务逐字段检查类型、枚举值、路径和案例编号，再执行 `python "$S/handoff.py" commit /input/case.json "$O" review1`。仅写入本地结果。发现版本错位、检查缺项或未渲染会拒绝覆盖。重建后用 review2 重新核对。若无法导出，保留 PPTX 并手动写真实部分结果，报告错误信息和受影响页。
+
+### 检查顺序
+
 build 按计划构建、重开、渲染、核对及写报告。Linux 默认调用 LibreOffice，Windows 可用 PowerPoint。无法渲染可调用 `build plan.json out check` 保留部分成果。失败时查 audit.json，重新构建前把旧导出与当前稿分开保存。避免把旧 PDF 或前轮 inspection.json 当成新结果。脚本读取当前工作目录下的相对路径。原始计划和全套输入留在工作区，输出 plan.json 为已解析版本。使用原始计划重跑，保留首轮 review.json。报告中的 build_s 和 review_s 分别记录主要构建及重开导出阶段，不包括全程模型时间。
 
 1. 打开 review.json 和 review.md，核对每页与未引用材料。物理检测优先 PyMuPDF，次选 pdfplumber 或 Poppler 的 pdftotext -bbox。它检查原始文本框在实际 PDF 同一区域内能否找回文字，溢出 3 pt 以上作提示。图像检查在有图片坐标的引擎中计算重合率，低于 85% 时回看，另查渲染区域是否近乎纯色。背景通栏、纯色条和复杂裁剪会误报；未报错也不能跳过视觉核验。整页 PDF 文字可搜到仍可能是错位。图标、坐标轴和表格文字必须人工或视觉模型逐页看。

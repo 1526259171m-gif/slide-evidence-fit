@@ -132,6 +132,12 @@ def pdf_text(path):
 
 def texts(path):
     ext = Path(path).suffix.lower()
+    if ext == '.docx':
+        import zipfile
+        with zipfile.ZipFile(path) as z:
+            root = ET.fromstring(z.read('word/document.xml'))
+        return ['\n'.join(''.join(t.text or '' for t in p.iter() if t.tag.endswith('}t'))
+                         for p in root.iter() if p.tag.endswith('}p'))]
     if ext == '.pdf':
         return pdf_text(path)
     if ext == '.pptx':
@@ -161,7 +167,7 @@ def verify(ref, sources, cache):
     if 'page' not in ref and len(pages)>1:
         return 'page not established'
     n = ref.get('page', 1)
-    if not isinstance(n,int) or not 1 <= n <= len(pages):
+    if type(n) is not int or not 1 <= n <= len(pages):
         return 'invalid page'
     ref['page'] = n
     return 'located' if norm(ref['quote']) in norm(pages[n-1]) else 'quote not found on page'
