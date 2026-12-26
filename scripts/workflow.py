@@ -118,8 +118,8 @@ def summarize(plan,out,ledger,audit,old=None):
             used.setdefault(ref['src'],set()).add(n)
         for item in pg['items']:
             if 'image' in item:
-                original=Path(plan['sources'][pg['refs'][item['ref']-1]['src']])
-                if original.suffix.lower() in {'.png','.jpg','.jpeg','.tiff','.tif','.bmp','.webp'} and sha(original)!=sha(item['image']):
+                image_source=Path(plan['sources'][pg['refs'][item['ref']-1]['src']])
+                if image_source.suffix.lower() in {'.png','.jpg','.jpeg','.tiff','.tif','.bmp','.webp'} and sha(image_source)!=sha(item['image']):
                     flags.append('image differs from linked original; verify any transformation: '+item['label'])
             if 'image' in item and Path(item['image']+'.json').is_file():
                 meta=read(item['image']+'.json')
@@ -159,6 +159,8 @@ def summarize(plan,out,ledger,audit,old=None):
     global_flags=list(ledger['issues'])+audit['flags']
     if audit.get('failure'):
         global_flags.append(audit['failure'])
+    if plan.get('timed_talk') and sum(v['estimated_note_seconds'] for v in pages)<.65*plan['budget']:
+        global_flags.append('brief notes for timed talk; rehearse and account for demonstration or discussion time')
     if seen:
         absent=[i for i,p in enumerate(plan['pages'],1) if p.get('footer',True) and i not in seen]
         if absent:

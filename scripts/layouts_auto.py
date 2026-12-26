@@ -34,6 +34,7 @@ def positions(boxes):
 def choose(p,pg,items):
     ls=layouts(p)
     cover=pg.get('role')=='cover'
+    divider=pg.get('role') in ('section','divider')
     kinds=list(map(name,items))
     aspects={}
     for k,kind in enumerate(kinds):
@@ -52,12 +53,20 @@ def choose(p,pg,items):
         t=titles[0] if titles else None
         bodies=[ph for ph in slots if role(ph) in BODY][:10]
         # Fallback for a mandated one-slot layout with several visual blocks.
-        if len(bodies)<len(items) and len(bodies)==1 and role(bodies[0]) in {'OBJECT','BODY'}:
-            options.append((-12+(6 if t is not None else 0),i,t,bodies,True))
+        if 0<len(bodies)<len(items):
+            # Preserve any mandated multi-slot layout. Prefer a single large area over small ones.
+            flexible=[s for s in bodies if role(s) in {'OBJECT','BODY'}]
+            if flexible:
+                big=max(flexible,key=lambda s:s.width*s.height)
+                options.append((-12+(6 if t is not None else 0)+big.width*big.height/(p.slide_width*p.slide_height),
+                                i,t,[big],True))
         if not bodies and items:
             options.append((-50+(6 if t is not None else 0),i,t,[],True))
         for selected in permutations(bodies,len(items)):
             score=15 if t is not None else -15
+            is_section=l._element.get('type')=='secHead'
+            if is_section:
+                score+=24 if divider else -24
             if not pg.get('vertical') and any(
                     ph._element.xpath('.//p:ph[@orient="vert"]|.//a:bodyPr[@vert and @vert!="horz"]')
                     for ph in list(selected)+titles):
@@ -66,6 +75,10 @@ def choose(p,pg,items):
                 score+=12 if (role(t)=='CENTER_TITLE')==cover else -12
                 if t.width < .66*p.slide_width and not cover:
                     score-=8
+                if not cover and not divider and t.top>.28*p.slide_height:
+                    score-=15
+                if not cover and not divider and any(s.top+s.height/2<t.top+t.height/2 for s in selected):
+                    score-=16
             if cover and any(role(ph)=='SUBTITLE' for ph in selected):
                 score+=12
             if not cover and any(role(ph)=='SUBTITLE' for ph in selected):
@@ -85,6 +98,12 @@ def choose(p,pg,items):
                     floor=items[k].get('min_pt',items[k].get('pt',16))
                     score-=8*max(0,nr*1.25*floor/(72*h)-1)
                     score-=4*max(0,nc*3*floor/(72*w)-1)
+                if kind=='text' and not (cover or divider):
+                    import math
+                    point=items[k].get('min_pt',items[k].get('pt',20))
+                    rows=sum(max(1,math.ceil(sum(1 if ord(ch)>255 else .55 for ch in line)*point/(72*w)))
+                             for line in items[k]['text'].splitlines())
+                    score-=10*max(0,(rows*(point*1.22+items[k].get('space_after',0)))/(72*h)-1)
                 if x<0 or y<0 or (x+w)>p.slide_width/914400+.01 or (y+h)>p.slide_height/914400+.01:
                     score-=50
                 if k and x+.03<rects[k-1][0]:

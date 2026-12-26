@@ -1,71 +1,80 @@
 ---
 name: slide-evidence-fit
-description: 将论文、研究材料或旧演示稿适配到指定学术 PPT 模板。适用于固定页数、时长和受众的建稿、全册迁移与原位纠错，生成可编辑 PPTX、逐页讲稿和来源、真实 PDF 与 PNG，核查母版、数据和导出偏差。
+description: 需要把实际论文、研究资料、原有 PPTX 迁入指定学术模板，或在固定页数、时间和受众下改稿时使用。生成继承真实母版的可编辑 PPTX、逐页讲稿和证据、PDF 与 PNG，比较迁移前后并核验交付契约。
 ---
 
-# 学术 PPT 模板适配
+# 学术汇报的模板迁移与证据核对
 
-## 确定交付边界
+以本次任务书、原始文件和 output_contract 为准。先完成可打开的全册，再据原文和真实预览修订。在 900 秒上限内给复核和落盘留出时间。正式任务无需运行演示或通读脚本。
 
-先读 /input/case.json、task.md、环境清单和真实附件，逐项记下 case_id、output_contract 原键与类型、指定文件名、受众、语言、时长、页数和计数口径、原稿保留项、强制模板规范、全文覆盖与不确定性要求。优先满足本次任务书。工作区 /app/work，最终结果 /app/output，输入与计划放在输出目录外。每次新开 shell 重新设置路径。
+## 1　找到材料和约束
 
 ```sh
 mkdir -p /app/work /app/output
 cd /app/work
 S=/skills/weekly-skill/scripts
-O=/app/output
-python "$S/workflow.py" scan /input index
+python "$S/desk.py" index /input
 ```
 
-- 读 index/catalog.json 和 index/contract.json。逐一检查材料目录中的 p0001.txt 等全文，稀疏页、跨栏、公式和图表回看原页或 OCR。用 `python "$S/workflow.py" preview 原件.pdf paper-pages` 生成逐页图。先查研究问题、方法、组别、分母、条件和观察窗，再核对效应量、区间、单位、图注、脚注、限制和补充材料。列出相互冲突的原文位置及采信依据。领域标签、文件名和旧稿均不可代替原始证据。
-- 读每份 PPTX 的 inventory.json。用同一个 preview 命令分别查看模板和起始稿。记录实际母版、版式、占位符、主题色、字体、独立标识、页码与禁放区。选目标模板建页。指定保留原对象且设计一致时，使用 [原位编辑](references/workflow.md)。
-- 建立旧页到新页的完整映射。按受众和时间安排问题、设计、结果、边界与结论，封面也计入实际页数。每页一句可独立核对的主张。正文给关键比较、数值、条件和图号。讲稿解释如何读图、与前后页的联系及能支持到哪一步。区分相关与因果、百分比与百分点、无显著差异与等效。试读超时先删次要细节。
+每次新开 shell 重设路径。读实际 case.json、task.md、index/contract.json、index/brief.md。确定受众、语言、时长、页数口径、文件名、模板规则、原稿必留项、资料范围与契约字段类型。index/NN/lines.txt 以“物理页:行”标示原文。逐份看完整材料，回看跨栏、公式、图表、附录与稀疏页，必要时 OCR 并标记不确定。领域标签和原稿中的论断都不能代替论文证据。
 
-## 先定内容，再写 plan.json
+```sh
+python "$S/workflow.py" preview /input/实际模板.pptx template-view
+python "$S/workflow.py" preview /input/实际论文.pdf paper-view
+```
 
-按任务要求把时间分给实质页面，首尾留出开场和收束。把摘要与结果图、方法及讨论交叉核对。多篇材料先分别记研究对象、干预、基线、时间点与局限，再比较共同问题。旧页逐项决定保留、更正、重排、合并或删除。若原稿数值与论文冲突，写出原值、修正值和位置。固定页数时，用图注说明怎么读图，把支撑条件和过渡句放入讲稿。结尾明确哪些结论成立、哪些证据仍不足。
+对原稿也做预览。依据原件与 inventory.json 区分模板、旧稿和材料。查看实际标题位置、内容框、主题色、双语字体、样页图标、禁放区和页码。模板与旧稿设计不同时从模板建页。必须保留原对象且设计相同时按[原位编辑说明](references/workflow.md)使用 native_edit。
 
-以下仅示意接口。替换全部示例内容。layout 从 0 开始，省略时自动选择真实版式。from、证据编号、模板样页号、PDF 物理页从 1 开始。无旧稿时删 start 和 from。每个旧页均须映射或在根节点 retired 中写明删页原因。count 为最终页数，budget 和 seconds 的单位为秒。
+## 2　把证据写进 book.json
+
+每页先写听众应该记住的一句话，再选最能核对它的图、表或短文。按任务取舍问题、设计、关键结果、异质性、失败或反例、局限、结论。结果页保留组别、单位、分母、阶段、效应方向、区间与图号。讲稿解释读图顺序、关键比较、下一页为何必要。结论不超出研究设计，避免把相关当因果、未显著当等效、百分点当百分比。多篇文章先分别交代证据，再说明哪些结论可比。若原文与旧稿冲突，留下原值、更正值和定位。
+
+以下一页仅说明接口。替换全部内容，用真实页数及逐页记录。case 默认 /input/case.json，case_id 从原件读取。无原稿则删 start 和 from。
 
 ```json
 {
-  "case_id":"demo","template":"template.pptx","start":"old.pptx",
-  "sources":{"P":"paper.pdf"},"audience":"实验室成员","count":1,"budget":45,
-  "auto_footer":true,"style":{"chart":{"pt":16}},
+  "template":"/input/target.pptx","start":"/input/draft.pptx",
+  "audience":"方法组","count":1,"budget":30,"auto_footer":true,
+  "sources":{"P":"/input/report.pdf","D":"/input/means.csv"},
+  "evidence":{"r":["P","2:2-3","结果与图 A"],"d":["D","1:1-3","数据表第 1–3 行"]},
   "pages":[{
-    "role":"result","from":[1],"seconds":40,
-    "claim":"B 的像素宽度为 A 的 2 倍",
-    "blocks":[{"table":[["组","宽度 (px)"],["A",300],["B",600]],"pt":19,"ref":1,"label":"表 1"},
-              "表 1 记录了两次像素测量。\n未提供实物标尺。"],
-    "refs":[{"src":"P","page":4,"loc":"表 1 第 2 列","quote":"A 300\nB 600"}],
-    "calc":[{"name":"宽度比","op":"ratio","inputs":[600,300],"result":2,"refs":[1]}],
-    "short_source":"P，第 4 页，表 1","changes":"按原表纠正旧稿的组别方向",
-    "notes":"先看 A 行，以 300 像素为基准。再看 B 行，600 除以 300 得到 2。要换算实物长度还需要标尺。",
-    "uncertainty":"未报告重复测量和标尺。"
+    "from":[1],"role":"result","seconds":30,"cite":"d r",
+    "claim":"预热后的平均偏差比冷启动低 2 mV",
+    "blocks":[
+      {"table":[["State","Mean (mV)"],["Cold",8],["Warm",6]],"pt":18,"label":"表 A","ref":"d"},
+      "表 A 比较同一台传感器的两次测试。\n冷启动总是先测，不能排除时间漂移。"
+    ],
+    "calc":[{"name":"冷启动减预热","op":"difference","inputs":[8,6],"result":2,"refs":["d"]}],
+    "notes":"先看冷启动行，再看预热行。两次偏差分别是八和六毫伏。差值描述本次观察。要区分预热和时间漂移，需要交换测试顺序。",
+    "uncertainty":"未给不确定性区间，不能外推到其他仪器。",
+    "changes":"按原表把预热值从 8 更正为 6 mV。",
+    "decision":"原表以整数毫伏报告，照录原精度，保留测试顺序的局限。"
   }]
 }
 ```
 
-- 封面用 role=cover。每页 refs 非空，给原文连续短引文与图号、章节、行列或面板定位。视觉证据用 visual=true，quote 写可见信息，说明人工核对状态。sources 列全材料，在 excluded 记录合规排除理由。要求全文覆盖时逐份写明采用页。
-- blocks 接受至多三个正文块。文本、表格和类别图可编辑。表格首列或图表 categories 用原组名，quote 保留分行，分散的行证据用 row_refs。图表写 `{"chart":{"categories":["A","B"],"series":{"宽度":[300,600]},"unit":"px","minimum":0},"label":"图 1","ref":1}`。复杂图用 `python "$S/workflow.py" clip paper.pdf 4 0.10,0.22,0.90,0.65 panel.png`，四数是实测的左上右下相对坐标。用 `{"image":"panel.png","label":"图 2b","ref":1}` 放置，检查图例、坐标轴和显著性标记。label 还要写入可见文字。不要猜测缺少的数列。
-- 模板有页码时关闭 auto_footer。仅在模板样页上单独放置的标识用 `"sample":{"page":1,"ids":[5,6]}` 按真实对象选择。模板规定字号时遵守规定，其他情况先继承主题。多图、指定占位符、版式缺失和溢出见 [版式与恢复](references/guide.md)。数值复算、来源裁切、样页继承和签核见 [详细流程](references/workflow.md)。
-- 在 answers 中提供符合原契约的结果对象初稿，或构建后独立写 result.json。每次 build 若带 answers 会更新结果，最终核对须在最后一次构建之后完成。
+- count 包括实际生成的全册，预算与每页时长单位为秒。逐个覆盖旧页，允许合并和拆分。删页写根字段 `"retired":{"3":"具体原因"}`。changes 记录改动，decision 记录主观选择、来源和可接受边界。
+- evidence 每项用来源代号、页内行范围或唯一连续原文、章节或图表定位。cite 按空格列证据代号。也可用 `{"src":"P","page":3,"loc":"图 2b","quote":"实际可见信息","visual":true}` 表示视觉证据。全文阅读与引用是两件事，在 source_review 按材料记录已查页、冲突和取舍，excluded 写排除原因。
+- 纯文字可用 `"body":"第一段\n第二段"` 替代 blocks。封面 role 为 cover，章节分隔为 section。普通页面用 1–3 块，省略 layout 自动选真实版式，强制版式用清单里的零基序号。关闭与原页码重复的 auto_footer。样页独有标识用 `"sample":{"page":1,"ids":[5,6]}`，依据实际对象编号选择。
+- 原图用 `{"panel":[0.08,0.2,0.94,0.7],"ref":"r","label":"图 2b"}`，坐标按原 PDF 页面左、上、右、下比例实测。也可用 image 指向原图。保留坐标轴、图例和脚注。图号须出现在可见文字，图旁说明读法和局限。
+- 可编辑图表例 `{"chart":{"categories":["Cold","Warm"],"series":{"Mean (mV)":[8,6]},"unit":"mV","minimum":0},"ref":"d","label":"图 A","pt":16}`。不要从模糊图像猜数据。译过列名时用 source_columns 列出对应的原值列名。固定字号、颜色、槽位、长标题、并排图及恢复见[版式说明](references/guide.md)。
 
-普通短表优先用实际 CSV/TSV，首列组名，表头或图例沿用原列名。若翻译表头，在该块加 `"source_columns":["Early","Late"]`，按输出列顺序列出原名，跳过首列组名。给每个图表与关键文本块写本页 ref。若同页包含多个实验，给每个实验单独的引文和可见标识。讲稿出现的数值同样需要依据。主观取舍用 decision 记录依据、允许范围与不确定性。
-
-## 实际构建和复核
-
-```sh
-python "$S/workflow.py" build plan.json "$O"
-python "$S/handoff.py" prepare /input/case.json "$O" review1
-```
-
-1. 尽早完成全册初稿，在 900 秒预算内预留至少 180 秒复核。先查 review.json 的 flags、numerics、未引用材料，再查 mapping.json 和 evidence.md。按原文核对条件、组别、数值、公式与舍入。数字命中仍需判断其含义。写清每个取舍的依据和可接受范围。
-2. 打开 previews/contact.png 和每页 PNG。按 audit.json 核对主题、字号、字体替换、留白、页脚、页码、重叠、可读性、图表和备注。看表格 cell_mismatches 与原图比例。修正原计划并重跑，核对上轮与本轮差异。用 [签核格式](references/workflow.md) 写 inspection.json，记录每页结论依据、偏差、修复与复验、剩余风险及当前文件散列。没有看过的预览须标明未验。
-3. 打开 dossier.json 对照逐页主张、讲稿、对象与原页。排查 sources、uncited_ranges 和 input_files_outside_map，核实全文和附录阅读范围。核查 numerics.bindings 的 cells 与导出区域 appearance、pdf_pt_range，对照 [判读规则](references/workflow.md)。未引页不能据此判定已读或漏读。
-4. 在工作区 review1/inspection.json 按页填写 science、render、action。在 review1/result.json 按原契约完成 case_id 与全部字段，注明证据、变更、路径、版本和不确定性。区分材料缺失、无法判断和执行失败。重建后再 prepare 到新目录并复查。最后运行以下命令并核对输出目录。若契约限制文件名，先在工作区完成检查，再复制允许的文件并同步引用。导出失败时保留 PPTX，直接在最终目录按契约写部分结果，注明失败原因。
+## 3　真实渲染，修订并交付
 
 ```sh
-python "$S/handoff.py" commit /input/case.json "$O" review1
-python "$S/finish.py" /input/case.json "$O"
+cd /app/work
+S=/skills/weekly-skill/scripts
+python "$S/desk.py" make book.json /app/output
 ```
+
+1. 看 review.md、review.json 的 flags、cells 与复算，按 dossier.json 逐页回查证据、旧页映射和漏读材料。检查 comparison.json 的模板匹配、越界和旧稿去向。speaker.md 可计时试讲，讲稿要能说清楚结果为何重要。
+2. 查看 previews/contact.png 及每张 PNG，对照模板、原图与 audit.json。特别查中后页标题基线、图例、数据方向、脚注、裁切、单位、字体替换和可读性。先删冗余或换匹配版式，保留关键数值。修订 book.json 后重跑。每次使用打印出的最新 check 目录。
+3. 在 book-work/check1/inspection.json 按页填写 science、render、action，记录证据判断、实际所见、修复复验、剩余风险。未见预览明确写未核验。在同目录 result.json 按原契约填全字段、文件名与真实状态。字段结构相符时可用字符串 `@pages`、`@notes`、`@sources`、`@changes`、`@artifacts`、`@render`、`@inspection` 或 `@comparison` 嵌入[真实记录](references/desk.md)。要求特定结构时自行按契约转换。
+4. 执行以下命令并打开最终 result.json 检查。若文件名或目录受限，先在工作区检查，再按要求只复制允许文件、同步所有路径。不能让默认 partial 草稿代替最终回答。
+
+```sh
+python "$S/desk.py" close book-work/check1
+python "$S/finish.py" /input/case.json /app/output
+```
+
+没有适配版式时用明确 items、rect 和 reason，保留实际模板的母版关系。渲染失败先保留可编辑文件与证据，核查 audit.json 和工具路径。必要时用 make 的末参数 check 仅建稿，手填最终目录下的部分结果。分别列出材料缺失、证据不确定和执行错误，说明受影响页及复跑方法。

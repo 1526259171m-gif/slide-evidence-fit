@@ -265,7 +265,7 @@ def compile_plan(path, out):
     sources = plan['sources']
     files = set(sources.values()) | {plan['template']}
     report = dict(case_id=plan['case_id'],audience=plan['audience'],seconds=sum(x['seconds'] for x in pages),
-                  version='4.0',python=platform.python_version(),pptx=pptx.__version__,
+                  version='5.0',python=platform.python_version(),pptx=pptx.__version__,
                   issues=[],pages=[],status='draft; review required')
     if report['seconds']>plan['budget']:
         report['issues'].append('over time budget')

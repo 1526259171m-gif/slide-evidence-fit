@@ -43,6 +43,34 @@ def fonts_in_region(region,spans,rect,item,row,name):
     if floor and region['pdf_pt_range'][0]<floor*.94:
         row['flags'].append(f'check small glyphs in {name}: PDF min {region["pdf_pt_range"][0]} pt vs {floor}')
 
+def ink_contrast(preview,words):
+    # Only for text regions. Use individual rendered word boxes so neighboring graphics
+    # and most unprinted area stay outside the measurement.
+    def luminance(rgb):
+        x=[v/255 for v in rgb]
+        return .05+sum(k*(u/12.92 if u<=.04045 else ((u+.055)/1.055)**2.4)
+                       for k,u in zip((.2126,.7152,.0722),x))
+    values=[]
+    for l,t,r,b,word in sorted(words,key=lambda z:-len(z[4]))[:12]:
+        box=[round(k*x) for k,x in zip(preview.size*2,(l,t,r,b))]
+        if min(box)<0 or box[2]>preview.width or box[3]>preview.height or box[2]-box[0]<7 or box[3]-box[1]<7:
+            continue
+        pixels=preview.crop(box).convert('RGB').getcolors(100000)
+        if not pixels:
+            continue
+        pairs=sorted((luminance(c),n) for n,c in pixels)
+        def percentile(frac):
+            remaining=sum(n for _,n in pairs)*frac
+            for value,n in pairs:
+                remaining-=n
+                if remaining<=0:
+                    return value
+            return pairs[-1][0]
+        values.append(percentile(.97)/percentile(.03))
+    if values:
+        return dict(words=len(values),median_ratio=round(sorted(values)[len(values)//2],2))
+
+
 def extract(path):
     try:
         import fitz
@@ -202,6 +230,11 @@ def compare(root,plan,report):
                     region['missing_lines']=missing
                     row['flags'].append('text not recovered inside its own PDF region: '+name)
                 if hits:
+                    contrast=ink_contrast(preview,hits)
+                    if contrast:
+                        region['ink_sample']=contrast
+                        if contrast['median_ratio']<3:
+                            row['flags'].append('low rendered contrast candidate: '+name)
                     excess=[max(0,(a-min(z[0] for z in hits))*W),max(0,(b-min(z[1] for z in hits))*H),
                             max(0,(max(z[2] for z in hits)-c)*W),max(0,(max(z[3] for z in hits)-d)*H)]
                     region['overshoot_pt']=[round(v,1) for v in excess]

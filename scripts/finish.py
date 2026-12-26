@@ -76,6 +76,14 @@ def validate(case_path,root,proposed=None):
         d=read(root/'dossier.json')
         if d.get('case_id')!=case.get('case_id'):
             missing.append('dossier case mismatch')
+        if (root/'mapping.json').is_file():
+            mapping=read(root/'mapping.json')
+            for name,h in mapping['sha256'].items():
+                if not Path(name).is_file() or sha(name)!=h:
+                    missing.append('source missing or changed since build: '+name)
+            for file,key in [('talk.pptx','pptx_sha256'),('talk.pdf','pdf_sha256')]:
+                if (root/file).is_file() and d.get(key)!=sha(root/file):
+                    missing.append('dossier does not describe '+file)
         for name,h in d.get('artifact_sha256',{}).items():
             file=root/name
             if not file.is_file() or sha(file)!=h:

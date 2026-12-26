@@ -1,67 +1,79 @@
-# Slide Evidence Fit 4.0 学术 PPT 模板与格式适配
+# Slide Evidence Fit 5.0　科研汇报换模板后，如何核对每一页
 
 ## 好任务
 
-组会稿换到会议模板后，最难察觉的错误可能藏在一张看起来很整齐的表里。A 和 B 的数值被对调，两个数字仍然都能在论文里搜到。重新排版时，样页左下角的单位名称又随示例页一起消失。报告人需要知道哪些页要返工，也需要能从每个结论回查原图和数据。
+一份组会稿把预热后的平均偏差从 6 mV 错写为 8 mV。两者都在论文里，搜索数字发现不了错误。稿件又把固定顺序下的观察写成了普遍因果效应。换成宽屏模板后，原图下方“仅一台仪器”的注释也可能被裁掉。任何一项都会改变听众对结论的理解。
 
-即使组别正确，早期和晚期两列也可能写反。4.0 把原稿页号、原文位置、行列标题、可编辑对象、版式和导出后的实际区域关联起来。报告人从 dossier.json 的一页即可回查引文、讲稿、修改原因和预览，还能从原论文页号反查引用页。
+本作品解决一项具体工作。给定论文、图表、目标模板和可选起始稿，将汇报迁入真实版式，使报告人能沿着结论找回期望的行列、图注、原文和原页去向，并检查保存与导出后是否仍然成立。
 
 ## 好作品
 
-入口是 [SKILL.md](SKILL.md)。Agent 读取实际论文、指定模板、可选旧稿和任务约束，确定听众需要理解的研究问题，按页规划主张、证据、讲稿和时长。脚本负责建立模板清单、生成演示、真实导出并检查，Agent 回看原件和预览，修正计划和提交结果。安装、版本和失败处理见 [运行说明](references/guide.md)，样页选择、原位编辑、数值复算和逐页签核见 [详细流程](references/workflow.md)。
+[Skill 入口](SKILL.md)面向执行任务的 Agent。[工作台说明](references/desk.md)介绍三条命令与输出，[模板接口](references/guide.md)列安装、参数和版式恢复，[进阶说明](references/workflow.md)涵盖原位修改、样页标识、裁图与核验。无需联网服务或作者机器上的文件。
 
-| 环节 | 可复核记录 |
-| --- | --- |
-| 确认输入 | 清点全文、模板母版、主题、各版式的槽位与起始稿备注。每个旧页映射到新页或注明移除原因。 |
-| 按模板组稿 | 自动选择兼容版式或指定清单序号。原生图表带工作簿，原生表格保留单元格，原图等比放入。写入通用内容槽时沿用其占位符编号和对象 ID。样页独立标识按白名单迁移，重开后比对图片、裁切和样式。 |
-| 回查证据 | mapping.json 记录对象、原页与材料散列。evidence.md 汇集主张、讲稿、引文和局限。review.json 核查组别、引文、复算、时间和未用材料，保留上一轮问题。 |
-| 检查导出 | audit.json 记录母版关系、主题、PDF 字体、图像区域、文字边界和表格逐格比对。按实际 PNG 和源图完成逐页检查，再依原任务契约完成 result.json。 |
-
-### 最小调用示例
-
-在空目录执行以下命令，S 改为本项目脚本目录。依赖 Python 3.10 以上、python-pptx、Pillow、PDF 解析与渲染工具，以及 LibreOffice 或 Windows PowerPoint。完整安装命令见运行说明。
+### 实际调用
 
 ```sh
+cd /app/work
 S=/skills/weekly-skill/scripts
-python "$S/roundtrip.py" auto
-python "$S/workflow.py" scan corrected index
+python "$S/desk.py" index /input
+# 按原文与任务约束编写 book.json
+python "$S/desk.py" make book.json /app/output
+# 核对每页真实渲染，补全最新 check 目录中的结果和检查记录
+python "$S/desk.py" close book-work/check1
+python "$S/finish.py" /input/case.json /app/output
 ```
 
-**示例输入**为脚本本地生成的一份双栏样页模板、一个含 A 和 B 的 CSV 及两份只改数据归属的计划。**示例输出**为 wrong 和 corrected 目录下的 talk.pptx、talk.pdf、逐页 PNG、证据与审计记录，以及标注 partial 的结构化草稿。脚本测试使用人为构造的模板和数据。实际案例从 SKILL.md 的 scan 命令开始，使用真实输入。无 Office 时可运行 check 模式，仅检查结构。
+1. index 识别真实附件、版式、样页、旧页标题、图形编号、原文页和行号。Agent 负责核对材料范围、冲突、研究主线、听众、页数和时长。引用可以只写一次，在多页使用同一证据代号，具体页号和原文由脚本回读。
+2. make 将主张、证据、讲稿和旧页来源转为对象计划。目标模板提供母版、版式、主题与占位符。文稿保留可编辑文字，数据表保留单元格，类别图附嵌入工作簿。原图按容器等比放置，PDF 取图保存页码、原件与裁片散列和区域。页级引用保存在备注与 dossier.json。
+3. comparison.json 用同一套规则检查旧稿和成稿。设计匹配要求尺寸一致，版式和母版 XML、主题及直接引用的图像内容一致。旧页可拆分、合并或带理由删除。speaker.md 按播放顺序列出时间、讲稿、证据、取舍和待核项。review.json 核对讲稿数字、行列归属、复算、引文和前次问题。audit.json 记录导出引擎、文字区域、字号、字体、图片、单元格和逐页 PNG。
+4. close 用实际文件、版本和检查记录填入契约所需的字段。它拒绝空检查、过期的计划和不一致的文件。没有运行视觉核验时不能宣称已通过。材料缺失或导出失败时保留真实部分结果，说明影响和补救路径。
+
+### 最小可复现实例
+
+在空目录运行 `python /skills/weekly-skill/scripts/seminar.py auto`。依赖 Python 3.10+、python-pptx 1.0.2、Pillow 10+、PDF 文本及栅格工具、LibreOffice Impress 或 Windows PowerPoint。仅该合成样例需要额外的 `python -m pip install "reportlab>=4"`。无渲染器可改用 check，只检查结构。
+
+**示例输入**由 [seminar.py](scripts/seminar.py) 本地生成，包含两页模拟报告、CSV、五页 4:3 旧稿、16:9 目标模板、六页 180 秒的任务契约与 book.json。**示例输出**位于 out 下，包含 talk.pptx、talk.pdf、逐页 PNG、讲稿、对照和证据。脚本留出待核草稿，供使用者查看原件和预览后练习真实复核。
+
+在 book-work/check1/inspection.json 填写每页 science、render、action 后，在同目录 result.json 中写出本次判断。下方是该示例的字段示意，状态需符合实际，不能照搬到正式任务。
+
+```json
+{
+  "case_id":"synthetic-calibration",
+  "status":"partial",
+  "summary":"后测平均偏差较前测低 2 mV。固定测试顺序妨碍因果解释。",
+  "slides":"@pages","source_map":"@sources","changes":"@changes",
+  "artifacts":"@artifacts","limitations":["仅一台仪器，未报告区间。"]
+}
+```
+
+执行 `python /skills/weekly-skill/scripts/desk.py close book-work/check1` 与 `python /skills/weekly-skill/scripts/finish.py input/case.json out`。查看 out/result.json，数组和对象应已展开。旧稿第 3 页对应新稿第 3、4 页。真实任务使用组织方原件和原字段。
 
 ## 好效果
 
-### 同一行里的数字能否找到正确列
+### 同一份计划能否完成旧稿和原图的联合迁移
 
-在新的空目录运行 `python "$S/challenge_checks.py" auto`。示例输入 times.csv 中 A 的早期与晚期为 14 和 21，B 为 28 和 35。fault.json 仅把 A 的两个值在表与图中分别互换。原始数字、行内数字和全表合计均未改变。right.json 恢复正确顺序。两个计划使用相同模板、来源、版式、时长与导出环境。
+复跑环境为 Windows、Python 3.12.16、python-pptx 1.0.2、PowerPoint 16 和 pdfplumber 0.11.9。使用相同的示例工作目录、输入、计划和结构检查模式。在该示例目录执行以下两行，其中 OLD 是 [4.0 发布源码](https://github.com/1526259171m-gif/slide-evidence-fit/tree/b272f9e5f45ef9b91d5669e33c51f4999f119b00) 的 scripts 路径，S 是本版 scripts 路径。
 
-| 合成实验 | 实测 | 复核位置 |
-| --- | --- | --- |
-| 只核对组名和行内数字 | 4 个出错位置均未发现 | bad/review.json 的 bindings 中 4 条 rows 都是 matched |
-| 再核对列名与原始单元格 | 定位到全部 4 处互换，另外 4 个值匹配 | 同一份报告中的 cells，含表、图、组、列、原值与展示值 |
-| 修正后重跑 | 8/8 个位置匹配，PDF 表格 9 格可按位置找回 | corrected/review.json 和 audit.json |
-| 检查导出图片区 | 原图区 RGB 平均绝对差 0.63，水平镜像后为 60.48，后者触发提示 | 页面二导出图裁片，同一分辨率、同一阈值，脚本打印结果 |
-| 构建后改动来源、漏填人工核验 | 分别发现来源散列变化和空检查项 | 脚本在临时变动后恢复原 CSV，并断言检查失败 |
+```sh
+python "$OLD/workflow.py" build book-work/input-plan.json previous check
+python "$S/workflow.py" build book-work/input-plan.json revised check
+```
 
-另用 [3.0 源码](https://github.com/1526259171m-gif/slide-evidence-fit/tree/64e647c580b5b460be1e83b41760d1d606caebe2) 在同一个示例目录独立复跑。执行 `python /path/to/v3/scripts/workflow.py build fault.json compare3 check` 和 `python "$S/workflow.py" build fault.json compare4 check`。两个版本均用结构检查模式，比较第 1 页的数字归属提示，3.0 找到 0/4，4.0 找到 4/4。这一对照不评价渲染和模型用时。
+4.0 保存了可编辑稿，但遇到带旧页来源的论文插图后，汇总函数将旧页列表替换为图片路径，随后在读取长度时抛出 TypeError，未写出 review.json。5.0 分开保存两者，写出完整六页报告。check 模式均不评价导出。
 
-这些是相同输入下的功能对照。引擎和字体变化会影响像素差。使用者可在另一台机器按相同脚本重跑，以源单元格、恢复后的数值与位置判据为准。准备结果时执行 `handoff.py prepare` 生成带案例键和文件散列的逐页草稿，填写真实观察后用 `commit` 检查再写入，省去手抄散列和重编页号。视觉判读与科学判断仍由使用者负责。
+### PowerPoint 实际回放
 
-### 早期版本对照
+| 核对指标 | 起始稿 | 5.0 成稿 | 复核位置 |
+| --- | --- | --- | --- |
+| 严格匹配目标设计的页 | 0/5 | 6/6 | comparison.json 的 designs 和 matching_layouts |
+| 有讲稿的页 | 0/5 | 6/6 | 重新打开 PPTX 读取备注，与 speaker.md 对照 |
+| 含越界对象的页 | 1 | 0 | 同一边界检查，按对象 ID 定位 |
+| 编辑和证据 | 旧稿预热值误写 8 mV | 6 mV，保留 8 mV 冷启动基线，差值 2 mV | 原 CSV、原生表、复算和原图均可相互核查 |
 
-在相同目录、相同模板、同一份 swapped.json 和相同导出环境下，分别运行 [2.0](https://github.com/1526259171m-gif/slide-evidence-fit/tree/de2fac2a7ff776c5e7a9a041947ed4a229e019cf) 与 3.0 的 workflow.py。环境为 Windows、Python 3.12.16、python-pptx 1.0.2、Pillow 13.0.0、PowerPoint 16.0 和 pdfplumber 0.11.9。原始宽度 A 为 300 px，B 为 600 px。故障计划在表和图中各互换一次，共四个位置。两版均未发现凭空添加的数字。
+在六页成稿中，11 次引文定位均命中，4 个数据单元格符合来源。PDF 表格的 9 格可在对应区域读回。导出 6 页 PDF 和 6 幅逐页 PNG，14 个内容对象保持原生占位符联系。版式初选曾将 3 张正文页放入章节版式，标题位于段落下方。修正规则检查版式类型、标题上下关系与正文容量，复跑后三页均采用上标题的正文版式。讲稿估读 153.2 秒，180 秒分配中保留指图和停顿时间。完成实际检查后，练习契约验证为 0 结构错误。改动 book.json 后尝试沿用旧检查记录会被拒绝。
 
-| 同一份故障计划 | 2.0 | 3.0 |
-| --- | --- | --- |
-| 提示归属错误的数值位置 | 0/4 | 4/4，分别列出图、表、组别与原行 |
-| 标题、表格、图表与版式中的占位符关联 | 1/3 | 3/3，保存重开后核对编号与对象类型 |
-| 样页的裁切图片与固定文字 | 0/2 | 2/2，预览可见并通过签名比对 |
-| PDF 表格核验 | 整页检索 | 6 格都能依行列找回，仍单独报告与来源不符的两处表值 |
+另可在不同空目录运行 `challenge_checks.py auto`、`roundtrip.py auto`、`regression.py auto`、`example.py auto`。它们分别注入同组早晚列互换、跨组互换、错误倍数与溢出、旧页遗漏与导出问题。列互换例中，仅按行检查漏掉的 4 个位置可以按列名全部定位。上述数据只来自合成样例。旧稿是结构检查的参照，平台基础 Agent 与 Skill Agent 的正式增益由组织方测量。
 
-将正确行值写回 restored.json 后，3.0 的 4 个数据位置均与源行匹配，导出表格的 6 格均与计划一致。可在运行最小示例的目录执行 `python /path/to/v2/scripts/workflow.py build swapped.json baseline auto` 重做对照，比较两版 review.json、audit.json 和 previews/001.png。对照验证的是功能覆盖，实际基础 Agent 与 Skill Agent 的质量和用时由平台用固定案例评定。
+### 适用边界与维护
 
-另在两个空目录分别运行 `python "$S/regression.py" auto` 与 `python "$S/example.py" auto`。中文三页测试定位到错误的 630、错误的倍数和第 3 页文本溢出，改正后 3 页均已导出，3 处引文可定位。英文示例核对图片比例、可编辑图表、漏迁旧页、错误引文、页面越界与缺失字段，低分辨率测试色块保留提示。
-
-### 边界和维护
-
-逐格核查适用于行列唯一的矩形数据。重复组名、图像型表格、复杂单位和 OCR 缺字需要回看原件。动画、外链和成组标识需另行处理。PDF 文字层和低分辨率图像比对无法证明投影可读性。更新依赖后应复跑以上四个示例，并用实际单位的模板核对字体、标识、母版和页码。反馈可附脱敏的最小计划、版式和页号。
+复杂图表、动画、组合标识、跨栏 OCR、公式、未嵌入字体和不唯一的行列均应回看原件。版式 XML 重新序列化可能造成严格匹配失败。抽样对比度和低分辨率图像差异只能筛查，无法证明细字清晰、统计推论成立。升级依赖后应重跑示例，保留版本与偏差记录。反馈可在仓库附最小脱敏计划、错误页号、导出引擎和版本，不附未公开论文。
