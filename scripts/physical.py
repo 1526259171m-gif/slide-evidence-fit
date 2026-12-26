@@ -16,7 +16,14 @@ def extract(path):
                 W,H=page.rect.width,page.rect.height
                 words=[(x/W,y/H,a/W,b/H,t) for x,y,a,b,t,*_ in page.get_text('words')]
                 images=[tuple(v/d for v,d in zip(i['bbox'],(W,H,W,H))) for i in page.get_image_info()]
-                result.append((W,H,words,images))
+                spans=[]
+                for block in page.get_text('dict',flags=0)['blocks']:
+                    for line in block.get('lines',[]):
+                        for span in line['spans']:
+                            x,y,a,b=span['bbox']
+                            if span['text'].strip():
+                                spans.append(((x+a)/(2*W),(y+b)/(2*H),span['font'],span['size'],span['color']))
+                result.append((W,H,words,images,spans))
             return 'PyMuPDF',result
     except Exception:
         pass
@@ -29,7 +36,9 @@ def extract(path):
                 def box(w):
                     return (w['x0']/W,w['top']/H,w['x1']/W,w['bottom']/H)
                 words=[(*box(w),w['text']) for w in page.extract_words()]
-                result.append((W,H,words,[box(i) for i in page.images]))
+                spans=[((c['x0']+c['x1'])/(2*W),(c['top']+c['bottom'])/(2*H),c['fontname'],
+                        c['size'],c.get('non_stroking_color')) for c in page.chars if c['text'].strip()]
+                result.append((W,H,words,[box(i) for i in page.images],spans))
             return 'pdfplumber',result
     except Exception:
         pass
@@ -45,7 +54,7 @@ def extract(path):
                 if node.tag.endswith('word'):
                     x,y,a,b=[float(node.get(k)) for k in ('xMin','yMin','xMax','yMax')]
                     words.append((x/W,y/H,a/W,b/H,node.text or ''))
-            result.append((W,H,words,None))
+            result.append((W,H,words,None,[]))
         return 'Poppler',result
     return 'unavailable',[]
 
@@ -78,7 +87,7 @@ def compare(root,plan,report):
         if i>=len(physical):
             row['flags'].append('PDF geometry unavailable; inspect preview')
             continue
-        W,H,words,imgs=physical[i]
+        W,H,words,imgs,spans=physical[i]
         row['pdf_points']=[W,H]
         if abs(W/H/(sw/sh)-1)>.01:
             row['flags'].append('export aspect ratio changed')
@@ -92,6 +101,16 @@ def compare(root,plan,report):
                 name=obj['name']
                 region={'id':obj['id']}
                 row['region_checks'].append(region)
+                if spans and 'image' not in item:
+                    hits=[s for s in spans if a<=s[0]<=c and b<=s[1]<=d]
+                    fonts=sorted({s[2].split('+')[-1] for s in hits})
+                    sizes=sorted({round(float(s[3]),1) for s in hits})
+                    region.update(fonts=fonts,sizes_pt=sizes,colors=sorted({str(s[4]) for s in hits}))
+                    if sizes and item.get('min_pt') and sizes[0]+.5<item['min_pt']:
+                        row['flags'].append('inspect small PDF glyphs: '+name)
+                    requested=[item[key] for key in ('font','ea') if item.get(key)]
+                    if requested and fonts and not any(norm(f) in norm(g) for f in requested for g in fonts):
+                        row['flags'].append('check PDF font substitution: '+name)
                 if 'table' in item:
                     misses=table_cells(item,obj,words,sw,sh)
                     region['cells_checked']=len(obj['rows'])*len(obj['columns'])

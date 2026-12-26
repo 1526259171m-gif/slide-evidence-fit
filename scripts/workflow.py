@@ -14,6 +14,7 @@ from layouts_auto import expand
 from physical import compare
 from science import resolve,check_page
 from finish import required
+from briefing import build_briefing, write_answers
 
 def scan(folder,cache):
     folder,cache=Path(folder),Path(cache)
@@ -47,10 +48,7 @@ def scan(folder,cache):
                 record['pages']=len(pages)
                 record['sparse']=[j for j,t in enumerate(pages,1) if len(t.strip())<40]
             elif ext=='.docx':
-                import zipfile,xml.etree.ElementTree as ET
-                with zipfile.ZipFile(f) as z:
-                    tree=ET.fromstring(z.read('word/document.xml'))
-                paras=[''.join(t.text or '' for t in p.iter() if t.tag.endswith('}t')) for p in tree.iter() if p.tag.endswith('}p')]
+                paras=texts(f)[0].split('\n')
                 dest.mkdir(exist_ok=True,parents=True)
                 (dest/'paragraphs.txt').write_text('\n'.join(f'{j}: {s}' for j,s in enumerate(paras,1)),encoding='utf8')
                 record['paragraphs']=len(paras)
@@ -213,8 +211,13 @@ def build(path,folder,engine='auto'):
         inputs.append(plan['start'])
     inputs.extend(it['image'] for pg in plan['pages'] for it in pg.get('items',pg.get('blocks',[]))
                   if isinstance(it,dict) and 'image' in it)
-    if any(out.resolve() in Path(f).resolve().parents for f in inputs):
-        raise ValueError('Keep input files and original plan outside the output directory')
+    reserved={'talk.pptx','talk.tmp.pptx','talk.pdf','plan.json','mapping.json','evidence.md',
+              'audit.json','review.json','review.md','result.json','briefing.json'}
+    targets={(out/name).resolve() for name in reserved}
+    for file in inputs:
+        source=Path(file).resolve()
+        if source in targets or (out/'previews').resolve() in source.parents:
+            raise ValueError('Input would be overwritten. Move it outside generated paths: '+str(file))
     resolve(plan)
     expand(plan)
     from tempfile import TemporaryDirectory
@@ -223,13 +226,9 @@ def build(path,folder,engine='auto'):
         save(resolved,plan)
         ledger=compile_plan(resolved,out)
     plan=read(out/'plan.json')
-    if answers is not None:
-        answers['case_id']=plan['case_id']
-        save(out/'result.json',answers)
-    elif not (out/'result.json').exists():
-        save(out/'result.json',{'case_id':plan['case_id'],'status':'partial','limitations':['Draft only. Complete the original output_contract.']})
-    else:
-        print('Existing result.json kept; check all fields against the latest build.')
+    if not (out/'result.json').exists():
+        save(out/'result.json',dict(case_id=plan['case_id'],status='partial',draft_source='briefing.json',
+                                   limitations=['Export pending'],artifact='talk.pptx'))
     # A retry can lose its renderer. Retire only previously generated, hash-matched exports.
     if (out/'audit.json').is_file():
         previous=read(out/'audit.json')
@@ -251,6 +250,8 @@ def build(path,folder,engine='auto'):
         audit['flags'].append('PDF region analysis unavailable: '+repr(e))
     save(out/'audit.json',audit)
     report=summarize(plan,out,ledger,audit,old)
+    briefing=build_briefing(out,plan,ledger,audit,report)
+    write_answers(out,plan,answers,briefing)
     if audit.get('failure'):
         raise RuntimeError('Export incomplete. Review audit.json; remove stale outputs before delivery.')
     return report

@@ -61,6 +61,19 @@ def validate(case_path,root):
     warnings=[]
     if not isinstance(result,dict):
         raise TypeError('result.json must be an object')
+    if result.get('draft_source')=='briefing.json':
+        warnings.append('Generated draft: finish the case-specific answer and remove draft_source after review')
+    if (root/'briefing.json').exists():
+        briefing=read(root/'briefing.json')
+        plan=read(root/'plan.json')
+        if briefing.get('case_id')!=case.get('case_id') or len(briefing.get('slides',[]))!=len(plan['pages']):
+            missing.append('briefing identity or page count mismatch')
+        for name,key in [('talk.pptx','pptx_sha256'),('talk.pdf','pdf_sha256')]:
+            if (root/name).is_file() and sha(root/name)!=briefing.get(key):
+                missing.append('briefing is stale for '+name)
+        for key,field in plan.get('bind',{}).items():
+            if key not in result or result[key]!=briefing.get(field):
+                missing.append('result binding disagrees with final export: '+key)
     keys=set(required(case.get('output_contract')))
     check_schema(result,case.get('output_contract'),'result',missing)
     if not keys:

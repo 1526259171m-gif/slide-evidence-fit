@@ -1,7 +1,9 @@
 """Record precise page anchors and auditable numeric operations without executing formulas."""
+import csv
+from copy import deepcopy
 import re
 import unicodedata
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from sources import norm, texts
 
 NUMBER=re.compile(r'(?<![A-Za-z_0-9])([+\-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[Ee][+\-]?\d+)?)(%?)')
@@ -16,7 +18,13 @@ def render_value(v):
 
 def resolve(plan):
     cache={}
-    for pg in plan['pages']:
+    bank=plan.get('evidence',{})
+    for n,pg in enumerate(plan['pages'],1):
+        for i,entry in enumerate(pg['refs']):
+            if isinstance(entry,str):
+                if entry not in bank:
+                    raise ValueError(f'slide {n}: unknown evidence key {entry}')
+                pg['refs'][i]=deepcopy(bank[entry])
         for r in pg['refs']:
             if r.get('visual') or r.get('page') is not None:
                 continue
@@ -53,6 +61,58 @@ def compute(c,refs):
             'product':lambda:a*b}[op]()
     ok=abs(actual-expected)<=tol and {a,b}<=allowed
     return dict(**c,computed=str(actual),operands_located={a,b}<=allowed,verified=ok)
+
+def cell_evidence(item,refs,issues):
+    """Match explicit row and column labels in a located rectangular excerpt."""
+    ref=refs[item['ref']-1]
+    if ref.get('check')!='located':
+        return []
+    lines=[line.strip() for line in ref['quote'].splitlines() if line.strip()]
+    if len(lines)<2:
+        return []
+    sep=next((s for s in ('\t','|',',',';') if s in lines[0]),None)
+    if not sep:
+        return []
+    rows=list(csv.reader([s.strip('|') if sep=='|' else s for s in lines],delimiter=sep))
+    header=list(map(norm,rows[0]))
+    if len(set(header))!=len(header) or any(len(row)!=len(header) for row in rows):
+        return []
+    keys=[norm(row[0]) for row in rows[1:]]
+    if len(keys)!=len(set(keys)):
+        return []
+    if 'table' in item:
+        names=item['table'][0][1:]
+        body=item['table'][1:]
+    else:
+        chart=item['chart']
+        names=list(chart['series'])
+        body=[[cat]+[chart['series'][name][i] for name in names]
+              for i,cat in enumerate(chart['categories'])]
+    cells=[]
+    for row in body:
+        key=norm(str(row[0]))
+        if not key or key not in keys:
+            continue
+        source_index=keys.index(key)+1
+        for label,shown in zip(names,row[1:]):
+            name=norm(str(label))
+            if name not in header[1:]:
+                continue
+            col=header.index(name)
+            actual=rows[source_index][col]
+            expected=values(actual)
+            if '%' in item.get('chart',{}).get('format',''):
+                expected={(x/100,'') if unit=='%' else (x,unit) for x,unit in expected}
+            displayed=values(shown)
+            if not expected and not displayed:
+                continue
+            same=expected==displayed
+            cells.append(dict(row=row[0],column=label,source_row=source_index+1,source_column=col+1,
+                              expected=actual,displayed=shown,matched=same))
+            if not same:
+                issues.append(f"{item['label']} / {row[0]} / {label}: source {actual}, shown {shown}")
+    return cells
+
 
 def row_check(item, refs, issues):
     """Anchor the first table column or chart category to its own source excerpt."""
@@ -146,7 +206,8 @@ def check_page(pg):
                         observed|=values(val)
             shown|=observed
             rows=row_check(item,refs,issues)
-            bindings.append(dict(label=item['label'],rows=rows))
+            cells=cell_evidence(item,refs,issues)
+            bindings.append(dict(label=item['label'],rows=rows,cells=cells))
             supported=set()
             for rid in [item['ref'],*item.get('row_refs',[])]:
                 ref=refs[rid-1]
@@ -161,5 +222,9 @@ def check_page(pg):
     difference=sorted(map(render_value,shown-anchors))
     if difference:
         issues.append('numbers needing explanation: '+', '.join(difference))
-    return dict(calculations=calculations,bindings=bindings,visible_numbers=sorted(map(render_value,shown)),
+    note_gaps=sorted(map(render_value,values(pg.get('notes',''))-anchors))
+    if note_gaps:
+        issues.append('speaker notes numbers needing evidence: '+', '.join(note_gaps))
+    return dict(calculations=calculations,bindings=bindings,note_gaps=note_gaps,
+                visible_numbers=sorted(map(render_value,shown)),
                 unanchored=difference,flags=issues)

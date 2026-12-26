@@ -132,6 +132,12 @@ def pdf_text(path):
 
 def texts(path):
     ext = Path(path).suffix.lower()
+    if ext == '.docx':
+        import zipfile
+        with zipfile.ZipFile(path) as z:
+            tree=ET.fromstring(z.read('word/document.xml'))
+        ns='{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
+        return ['\n'.join(''.join(t.text or '' for t in p.iter(ns+'t')) for p in tree.iter(ns+'p'))]
     if ext == '.pdf':
         return pdf_text(path)
     if ext == '.pptx':

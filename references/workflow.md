@@ -40,6 +40,17 @@ calc 是可选复算表。每项写 name、op、inputs（顺序固定为 a、b�
 
 review.json 的 numerics.bindings 列出逐行定位、未命中数字和单位。matched 表示数字出现在行内，mismatch 提醒核对交换或单位，unresolved 要求回到原表。多列顺序、显著性、区间端点和分母仍需逐列核验。audit.json 的 region_checks 使用实际行高列宽比对导出件，cell_mismatches 中的行列号从 1 开始且含表头。跨格注释、合并单元格和不可提取文字需要看 PNG 复核。
 
+## 样页文字与实际交付字段
+
+如果选定 sample.page，默认沿用同版式、同编号文本占位框的样页尺寸、位置、段落设置和每段首个文字片段的字形属性。对应的表格和图表也使用该框的尺寸。只需这些样式时 ids 留空数组。个别页面只借用标识时把 use_frames 设为 false。未指定 sample 时沿用版式。显式指定的字号、字体、颜色和对齐优先。多片段强调、复杂样页背景、竖排、动画、组内对象与手写公式仍需对比原页。内嵌科学图片用原比例居中放置。
+
+同一证据可在根节点 evidence 建立字典，在各页 refs 里用键名引用。PDF 按物理页定位，DOCX 按正文的段落或表格行列定位，DOCX 的 page=1 表示整份连续正文流，实际定位写在 loc。多个组别和多个时间点同时存在时，在 quote 保留带行列标题的矩形摘录，支持逗号、制表符、分号和竖线。脚本按相同组名与列名配对，cells 记录原始值、显示值和行列坐标，单独标记讲稿中没有证据的数字。行列名不唯一、复合表头、格式转换、舍入和区间需查看原件。单单元格的数字集合不能验证方向、量纲或上下限次序。
+
+briefing.json 从实际重开的成稿生成。slides 按页给出标题、可见对象、图表证据、完整备注、讲稿、时长、旧页与修改、模板和预览位置。old_to_new 反查旧页去向。artifacts 仅列已生成的主要文件，未生成的 PDF 记为 null。首次无答案构建写出带 draft_source 的部分结果。根据实际任务书选用以下一种方式。
+
+1. 构建后读取 briefing.json，逐项整理成契约要求的 result.json。将摘要、边界和主要发现直接写在结果中，别只写“参见附件”。审过的结果移除 draft_source，重新构建后手工同步。
+2. 在计划里填写 answers 和 bind。假设契约要求 summary、slide_map 和 outputs，写 `"answers":{"summary":"依据原文撰写的结论","status":"partial"},"bind":{"slide_map":"slides","outputs":"artifacts"}`。bind 左侧是实际契约字段，右侧必须是 briefing.json 顶层键，值的类型和含义应符合契约。case_id 自动写入。每次重建按计划刷新这些字段。需要自定义嵌套结构时用第一种方式。finish 检查绑定的一致性，内容仍需逐项核对。
+
 ## 导出、记录与提交
 
 build 按计划构建、重开、渲染、核对及写报告。Linux 默认调用 LibreOffice，Windows 可用 PowerPoint。无法渲染可调用 `build plan.json out check` 保留部分成果。失败时查 audit.json，重新构建前把旧导出与当前稿分开保存。避免把旧 PDF 或前轮 inspection.json 当成新结果。脚本读取当前工作目录下的相对路径。原始计划和全套输入留在工作区，输出 plan.json 为已解析版本。使用原始计划重跑，保留首轮 review.json。报告中的 build_s 和 review_s 分别记录主要构建及重开导出阶段，不包括全程模型时间。

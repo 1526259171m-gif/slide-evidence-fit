@@ -169,6 +169,11 @@ def inspect(root, report):
                 issues.append('unknown geometry '+obj.name)
                 continue
             x,y,w,h = box
+            model=entry.get('model_frame')
+            if model and entry['kind']!='image':
+                actual=in_inches(box)
+                if any(abs(v-t)>.005 for v,t in zip(actual,model['inches'])):
+                    issues.append('sample frame drift '+obj.name)
             rec['objects'].append(dict(id=obj.shape_id,box=in_inches(box),name=obj.name,
                                        item_index=index))
             if min(x,y)<-1270 or x+w>deck.slide_width+1270 or y+h>deck.slide_height+1270:

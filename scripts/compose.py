@@ -20,7 +20,7 @@ from pptx.enum.shapes import PP_PLACEHOLDER
 from pptx.util import Inches, Pt
 from pptx.oxml.ns import qn
 from sources import geometry, in_inches, inventory, layouts, read, save, sha, verify
-from sample_marks import apply_sample
+from sample_marks import apply_sample, sample_frames, match_text_style
 
 def fit(text, size, floor, w, h, frame):
     width = max(1, (w-frame.margin_left-frame.margin_right)/12700)
@@ -245,7 +245,7 @@ def compile_plan(path, out):
     sources = plan['sources']
     files = set(sources.values()) | {plan['template']}
     report = dict(case_id=plan['case_id'],audience=plan['audience'],seconds=sum(x['seconds'] for x in pages),
-                  version='3.0',python=platform.python_version(),pptx=pptx.__version__,
+                  version='4.0',python=platform.python_version(),pptx=pptx.__version__,
                   issues=[],pages=[],status='draft; review required')
     if report['seconds']>plan['budget']:
         report['issues'].append('over time budget')
@@ -295,6 +295,7 @@ def compile_plan(path, out):
         if native and rule:
             raise ValueError('native_edit already retains existing artwork; remove sample rules')
         marks = apply_sample(s, samples, rule)
+        frames = sample_frames(s, samples, rule)
         if native and (pg.get('from')!=[n] or s.slide_layout!=l):
             raise ValueError(f'page {n}: native_edit preserves original order and layout')
         if not native and any('target' in it for it in pg['items']):
@@ -337,6 +338,14 @@ def compile_plan(path, out):
             if 'text' not in item and not 1<=item.get('ref',0)<=len(anchors):
                 raise ValueError(f'slide {n}: link each figure to a 1-based ref')
             placed = place(s,item,issues)
+            exemplar=frames.get(item.get('idx'))
+            if exemplar is not None:
+                placed['model_frame']=dict(page=rule['page'],source_id=exemplar.shape_id,
+                                           inches=in_inches(geometry(exemplar)))
+                if placed['native_slot'] and 'text' in item:
+                    obj=s.placeholders[item['idx']]
+                    if match_text_style(obj,exemplar,item):
+                        issues.append('verify multi-run sample style: '+obj.name)
             if 'ref' in item:
                 placed['ref'] = item['ref']
             if item.get('row_refs'):
